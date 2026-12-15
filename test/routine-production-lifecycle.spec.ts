@@ -4,12 +4,14 @@ import { eventAdminRevision, handleBeachEventHistory, handleBeachEventsAdminUpda
 import { authenticateAdminRequest } from "../src/services/admin/auth";
 import type { BeachEvent, BeachEventsSnapshot, SourceFacts } from "../src/beachEvents/types";
 import type { Env } from "../src/types";
+import { CURRENT_KEY, defaultOperationalControl } from "../src/operationalControl/store";
 
 const source="https://calendar.example.invalid/abf-synthetic";
 const root="https://www.alabamabeachflag.com/admin/service/admin";
 const now=new Date("2027-01-10T12:00:00Z");
-function harness(){
+function harness(control?: "monitorOnly" | "disabled"){
   const values=new Map<string,string>();
+  if(control){ const doc=defaultOperationalControl(now); doc.controls["domains.beachEvents"]={state:control}; values.set(CURRENT_KEY,JSON.stringify(doc)); }
   const kv={
     get: async (key:string,type?:string)=>{ const value=values.get(key); return value===undefined?null:type==="json"?JSON.parse(value):value; },
     put: async(key:string,value:string)=>{values.set(key,value);},
@@ -79,4 +81,16 @@ describe("ABF production proposal isolated synthetic persistence and audit",()=>
     expect(history).toEqual([expect.objectContaining({actor:"abf-ai-operations-production",previousState:"pendingReview",newState:"disregarded",publicOutputAffected:false})]);
     expect(JSON.stringify(history)).toContain("Synthetic duplicate review");
   });
+});
+describe("production routine operator respects operational hold",()=>{
+  for(const state of ["monitorOnly","disabled"] as const) {
+    it("blocks writes when beach event operational control is "+state,async()=>{
+      const h=harness(state),e=h.fixture("synthetic-control-"+state);
+      const result=await h.patch(e.id,{...evidence("Synthetic hold check"),status:"approved"});
+      expect(result.status).toBe(403);
+      expect(await result.json()).toEqual({error:"routine_event_control_not_enabled"});
+      expect(h.read(e.id)).toEqual(e);
+      expect(await h.history(e.id)).toEqual([]);
+    });
+  }
 });
