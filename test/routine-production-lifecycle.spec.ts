@@ -7,7 +7,7 @@ import type { Env } from "../src/types";
 import { CURRENT_KEY, defaultOperationalControl } from "../src/operationalControl/store";
 
 const source="https://calendar.example.invalid/abf-synthetic";
-const root="https://www.alabamabeachflag.com/admin/service/admin";
+const root="https://www.alabamabeachflag.com/admin/service/operations/admin";
 const now=new Date("2027-01-10T12:00:00Z");
 function harness(control?: "monitorOnly" | "disabled"){
   const values=new Map<string,string>();
