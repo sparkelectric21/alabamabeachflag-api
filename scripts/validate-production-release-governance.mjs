@@ -6,13 +6,20 @@ const root = resolve(import.meta.dirname, "..");
 const workflowDirectory = resolve(root, process.argv.find((value) => value.startsWith("--workflow-dir="))?.slice(15) ?? ".github/workflows");
 const packagePath = resolve(root, process.argv.find((value) => value.startsWith("--package="))?.slice(10) ?? "package.json");
 const releaseName = "ipaws-production-disabled-baseline.yml";
-const allowedWorkflowNames = new Set([releaseName, "ipaws-staging.yml"]);
+const stagingPilotName = "abf-api-staging-release.yml";
+const allowedWorkflowNames = new Set([releaseName, "ipaws-staging.yml", stagingPilotName]);
 const failures = [];
 const fail = (condition, message) => { if (condition) failures.push(message); };
 const exactKeys = (value, keys, label) => fail(!value || typeof value !== "object" || Object.keys(value).sort().join(",") !== [...keys].sort().join(","), `${label} has unapproved properties`);
 const files = readdirSync(workflowDirectory).filter((name) => /\.ya?ml$/i.test(name));
 
 for (const name of files) fail(!allowedWorkflowNames.has(name), `unreviewed workflow file is forbidden: ${name}`);
+// The isolated staging pilot is a one-shot reviewed workflow, not a general exception.
+// Its immutable commit, configuration, environment, credential scope, and commands are pinned.
+try {
+	const stagingSource = readFileSync(resolve(workflowDirectory, stagingPilotName), "utf8");
+	fail(createHash("sha256").update(stagingSource).digest("hex") !== "4ae80771c8a61fdc002456113ce110a35765c435acd8a8512be20a73b43e5055", "staging pilot workflow differs byte-for-byte from the reviewed definition");
+} catch { failures.push("missing reviewed staging pilot workflow"); }
 let workflow;
 try {
 	const releaseSource = readFileSync(resolve(workflowDirectory, releaseName), "utf8");
@@ -63,7 +70,7 @@ if (workflow) {
 
 for (const name of files) {
 	const source = readFileSync(resolve(workflowDirectory, name), "utf8");
-	if (name === releaseName) continue;
+	if (name === releaseName || name === stagingPilotName) continue;
 	for (const pattern of [/\bwrangler\s+(?:deploy|versions\s+(?:deploy|upload)|rollback)\b(?![^\n]*--dry-run)/i, /\bnpm\s+run\s+deploy\b/i, /cloudflare\/wrangler-action|cloudflare\/pages-action|repository_dispatch|workflow_dispatch|workflow_call|pull_request_target|issue_comment|deployment_status/i, /api\.cloudflare\.com.*(?:workers|scripts|deployments|versions)/i])
 		fail(pattern.test(source), `deployment-capable mechanism is forbidden outside ${releaseName}: ${name}`);
 }
@@ -73,4 +80,4 @@ try { packageJson = JSON.parse(readFileSync(packagePath, "utf8")); } catch { fai
 fail(packageJson?.scripts?.deploy !== "node scripts/refuse-direct-production-deploy.mjs", "npm deploy must fail closed and direct operators to the reviewed release workflow");
 
 if (failures.length) { console.error(failures.map((failure) => `- ${failure}`).join("\n")); process.exit(1); }
-console.log("Production release governance passed (strict manual workflow and fail-closed direct deploy entry point).");
+console.log("Production release governance passed (strict manual production and isolated staging pilot workflows; fail-closed direct deploy entry point).");

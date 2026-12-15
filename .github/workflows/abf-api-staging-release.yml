@@ -1,0 +1,95 @@
+{
+  "name": "ABF isolated staging pilot release",
+  "on": {
+    "workflow_dispatch": {
+      "inputs": {
+        "approved_commit": {
+          "description": "Exact reviewed pilot commit SHA",
+          "required": true,
+          "type": "string"
+        },
+        "approved_config_sha256": {
+          "description": "Exact reviewed staging configuration SHA-256",
+          "required": true,
+          "type": "string"
+        },
+        "confirmation": {
+          "description": "Type DEPLOY_ABF_STAGING_PILOT",
+          "required": true,
+          "type": "string"
+        }
+      }
+    }
+  },
+  "permissions": {
+    "contents": "read"
+  },
+  "concurrency": {
+    "group": "abf-api-staging-release",
+    "cancel-in-progress": false
+  },
+  "jobs": {
+    "deploy-staging-pilot": {
+      "if": "github.ref == 'refs/heads/main'",
+      "runs-on": "ubuntu-latest",
+      "timeout-minutes": 25,
+      "environment": "abf-api-staging-release",
+      "env": {
+        "APPROVED_COMMIT": "${{ inputs.approved_commit }}",
+        "APPROVED_CONFIG_SHA256": "${{ inputs.approved_config_sha256 }}",
+        "CONFIRMATION": "${{ inputs.confirmation }}",
+        "RELEASE_ENABLED": "${{ vars.ABF_STAGING_RELEASE_ENABLED }}",
+        "CLOUDFLARE_ACCOUNT_ID": "f4e7da9b02077b67a28c51909f7e742d",
+        "CI": "true"
+      },
+      "steps": [
+        {
+          "name": "Validate fixed pilot approval",
+          "shell": "bash",
+          "run": "set -euo pipefail\ntest \"$RELEASE_ENABLED\" = \"true\"\ntest \"$CONFIRMATION\" = \"DEPLOY_ABF_STAGING_PILOT\"\ntest \"$APPROVED_COMMIT\" = \"0a29bf623f2c743dfd6a9dd8eeb05c46ef09ddd2\"\ntest \"$APPROVED_CONFIG_SHA256\" = \"effce69bf0195d8e27f90b9c6a4a18bedea40106bc9f462fb9b3edae1b5fbb44\""
+        },
+        {
+          "uses": "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+          "with": {
+            "ref": "0a29bf623f2c743dfd6a9dd8eeb05c46ef09ddd2",
+            "persist-credentials": false
+          }
+        },
+        {
+          "uses": "actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020",
+          "with": {
+            "node-version": "24.21.0"
+          }
+        },
+        {
+          "name": "Verify immutable staging target",
+          "shell": "bash",
+          "run": "set -euo pipefail\ntest \"$(git rev-parse HEAD)\" = \"$APPROVED_COMMIT\"\nprintf '%s  wrangler.staging.jsonc\\n' \"$APPROVED_CONFIG_SHA256\" | sha256sum --check\nnode --input-type=module -e 'import {readFileSync} from \"node:fs\";const c=JSON.parse(readFileSync(\"wrangler.staging.jsonc\",\"utf8\").replace(/^\\s*\\/\\/.*$/gm,\"\")); const eq=(a,b)=>JSON.stringify(a)===JSON.stringify(b);if(c.name!==\"alabamabeachflag-api-staging\"||c.main!==\"src/index.ts\"||c.preview_urls!==false||!eq(c.routes,[{pattern:\"staging.alabamabeachflag.com/admin/service/*\",zone_name:\"alabamabeachflag.com\"},{pattern:\"staging.alabamabeachflag.com/v1/information-reports*\",zone_name:\"alabamabeachflag.com\"}])||!eq(c.kv_namespaces,[{binding:\"BEACH_DATA\",id:\"60f732dff736438bbb53edb2815059bb\"}])||!eq(c.d1_databases,[{binding:\"HISTORICAL_DATA\",database_name:\"alabama-beach-flag-historical-staging\",database_id:\"701101d9-f450-4bc5-b1ac-cfbf18854fee\"}])||!eq(c.triggers,{crons:[]})||c.send_email||c.env||c.services||![\"APP_ENVIRONMENT\",\"HISTORICAL_DATA_ENVIRONMENT\",\"VERIFICATION_ALERT_ENVIRONMENT\"].every(k=>c.vars[k]===\"staging\")||![\"STAGING_LIVE_PROVIDER_FETCH_ENABLED\",\"STAGING_EXTERNAL_EMAIL_ENABLED\",\"STAGING_SYNTHETIC_FIXTURES_ENABLED\",\"VERIFICATION_ALERTS_ENABLED\",\"ALLOW_LEGACY_REFRESH_SECRET\"].every(k=>c.vars[k]===\"false\")||c.vars.ACCESS_ROUTINE_EVENT_SERVICE_TOKENS)process.exit(1);'"
+        },
+        {
+          "run": "npm ci"
+        },
+        {
+          "name": "Run full pilot checks",
+          "run": "npm run check && npm run typecheck:ipaws-production && npm run validate:production-release-governance"
+        },
+        {
+          "name": "Build staging bundle without deploying",
+          "run": "npx --no-install wrangler deploy --dry-run --outdir /tmp/abf-api-staging-dry-run --config wrangler.staging.jsonc"
+        },
+        {
+          "name": "Recheck immutable staging target",
+          "shell": "bash",
+          "run": "set -euo pipefail\ntest \"$(git rev-parse HEAD)\" = \"$APPROVED_COMMIT\"\nprintf '%s  wrangler.staging.jsonc\\n' \"$APPROVED_CONFIG_SHA256\" | sha256sum --check\ngit diff --exit-code\ntest -z \"$(git status --porcelain --untracked-files=no)\""
+        },
+        {
+          "name": "Deploy fixed staging Worker only",
+          "env": {
+            "CLOUDFLARE_API_TOKEN": "${{ secrets.ABF_STAGING_CLOUDFLARE_API_TOKEN }}"
+          },
+          "run": "test -n \"$CLOUDFLARE_API_TOKEN\" && npx --no-install wrangler deploy --config wrangler.staging.jsonc"
+        }
+      ]
+    }
+  }
+}

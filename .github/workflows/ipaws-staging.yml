@@ -35,6 +35,8 @@ on:
       - "docs/IPAWS_PRODUCTION_DEPLOYMENT_INCIDENT_2026-10-02.md"
       - ".github/workflows/ipaws-production-disabled-baseline.yml"
       - ".github/workflows/ipaws-staging.yml"
+      - ".github/workflows/abf-api-staging-release.yml"
+      - "wrangler.staging.jsonc"
   push:
     branches:
       - "main"
@@ -101,5 +103,7 @@ jobs:
         run: npx wrangler deploy --dry-run --outdir /tmp/production-dry-run --config wrangler.jsonc
       - name: Validate staging bundle and bindings
         run: npx wrangler deploy --dry-run --outdir /tmp/ipaws-staging-dry-run --config wrangler.ipaws.staging.jsonc
+      - name: Validate general staging Worker bundle without deploying
+        run: npx wrangler deploy --dry-run --outdir /tmp/abf-api-staging-dry-run --config wrangler.staging.jsonc
       - name: Validate inert IPAWS production template bundle
         run: npx wrangler deploy --dry-run --outdir /tmp/ipaws-production-dry-run --config wrangler.ipaws.production.jsonc
