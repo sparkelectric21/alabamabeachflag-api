@@ -1,11 +1,13 @@
 import { createRemoteJWKSet, jwtVerify, type JWTPayload, type JWTVerifyGetKey } from "jose";
 import type { Env } from "../../types";
+import { isRoutineEventOperation } from "./routineEventOperations";
 
 export type AdminAuthMethod = "access" | "legacy-secret";
 
 export interface AdminIdentity {
 	method: AdminAuthMethod;
 	subject: string;
+	role?: "routine-event-operator";
 }
 
 export type AccessTokenVerifier = (
@@ -73,6 +75,12 @@ export async function authenticateAdminRequest(
 			const audiences = [...csv(env.ACCESS_AUD)];
 			if (audiences.length === 0) return null;
 			const payload = await verifyToken(token, issuer, audiences);
+			const serviceName = typeof payload.common_name === "string" ? payload.common_name.toLowerCase() : "";
+			// Separate allowlist takes precedence even on accidental overlap with full administrators.
+			if (serviceName && csv(env.ACCESS_ROUTINE_EVENT_SERVICE_TOKENS).has(serviceName)) {
+				if (!isRoutineEventOperation(request, env)) return null;
+				return { method: "access", subject: "abf-ai-operations", role: "routine-event-operator" };
+			}
 			if (authorized(payload, env)) {
 				const subject = typeof payload.common_name === "string"
 					? "access-service-token"
