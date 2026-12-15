@@ -177,6 +177,20 @@ describe("Cloudflare Access authentication", () => {
 	});
 });
 
+
+	describe("routine event token", () => {
+		const pilot = { APP_ENVIRONMENT: "staging", VERIFICATION_ALERT_ENVIRONMENT: "staging", HISTORICAL_DATA_ENVIRONMENT: "staging", ACCESS_ROUTINE_EVENT_SERVICE_TOKENS: "pilot-client.access" } as Partial<Env>;
+		it("allows the separate token on a staging event read but not general administration", async () => {
+			const jwt = await serviceToken({ common_name: "pilot-client.access" });
+			const headers = { "cf-access-jwt-assertion": jwt };
+			const allowed = new Request("https://staging.alabamabeachflag.com/admin/service/admin/beach-events", { headers });
+			expect(await authenticateAdminRequest(allowed, env(pilot), verifier)).toEqual({ method: "access", subject: "abf-ai-operations", role: "routine-event-operator" });
+			expect(await authenticateAdminRequest(request(jwt), env({ ...pilot, ACCESS_ALLOWED_SERVICE_TOKENS: "pilot-client.access" }), verifier)).toBeNull();
+			expect(await authenticateAdminRequest(allowed, env({ ...pilot, APP_ENVIRONMENT: "production" }), verifier)).toBeNull();
+			expect(await authenticateAdminRequest(allowed, env(), verifier)).toBeNull();
+		});
+	});
+
 describe("temporary shared-secret migration", () => {
 	it("accepts the shared secret only when the migration flag is explicitly enabled", async () => {
 		const result = await authenticateAdminRequest(
