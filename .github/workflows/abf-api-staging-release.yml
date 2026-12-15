@@ -1,5 +1,5 @@
 {
-  "name": "ABF isolated staging pilot release",
+  "name": "ABF isolated staging routine identity configuration",
   "on": {
     "workflow_dispatch": {
       "inputs": {
@@ -14,7 +14,7 @@
           "type": "string"
         },
         "confirmation": {
-          "description": "Type DEPLOY_ABF_STAGING_PILOT",
+          "description": "Type CONFIGURE_ABF_STAGING_ROUTINE_IDENTITY",
           "required": true,
           "type": "string"
         }
@@ -46,7 +46,7 @@
         {
           "name": "Validate fixed pilot approval",
           "shell": "bash",
-          "run": "set -euo pipefail\ntest \"$RELEASE_ENABLED\" = \"true\"\ntest \"$CONFIRMATION\" = \"DEPLOY_ABF_STAGING_PILOT\"\ntest \"$APPROVED_COMMIT\" = \"0a29bf623f2c743dfd6a9dd8eeb05c46ef09ddd2\"\ntest \"$APPROVED_CONFIG_SHA256\" = \"effce69bf0195d8e27f90b9c6a4a18bedea40106bc9f462fb9b3edae1b5fbb44\""
+          "run": "set -euo pipefail\ntest \"$RELEASE_ENABLED\" = \"true\"\ntest \"$CONFIRMATION\" = \"CONFIGURE_ABF_STAGING_ROUTINE_IDENTITY\"\ntest \"$APPROVED_COMMIT\" = \"0a29bf623f2c743dfd6a9dd8eeb05c46ef09ddd2\"\ntest \"$APPROVED_CONFIG_SHA256\" = \"effce69bf0195d8e27f90b9c6a4a18bedea40106bc9f462fb9b3edae1b5fbb44\""
         },
         {
           "uses": "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
@@ -83,11 +83,12 @@
           "run": "set -euo pipefail\ntest \"$(git rev-parse HEAD)\" = \"$APPROVED_COMMIT\"\nprintf '%s  wrangler.staging.jsonc\\n' \"$APPROVED_CONFIG_SHA256\" | sha256sum --check\ngit diff --exit-code\ntest -z \"$(git status --porcelain --untracked-files=no)\""
         },
         {
-          "name": "Deploy fixed staging Worker only",
+          "name": "Configure restricted staging identity only",
           "env": {
-            "CLOUDFLARE_API_TOKEN": "${{ secrets.ABF_STAGING_CLOUDFLARE_API_TOKEN }}"
+            "CLOUDFLARE_API_TOKEN": "${{ secrets.ABF_STAGING_CLOUDFLARE_API_TOKEN }}",
+            "ROUTINE_CLIENT_ID": "${{ secrets.ABF_STAGING_ROUTINE_EVENT_CLIENT_ID }}"
           },
-          "run": "test -n \"$CLOUDFLARE_API_TOKEN\" && npx --no-install wrangler deploy --config wrangler.staging.jsonc"
+          "run": "set -euo pipefail\ntest -n \"$CLOUDFLARE_API_TOKEN\"\ntest -n \"$ROUTINE_CLIENT_ID\"\ntest \"$(printf '%s' \"$ROUTINE_CLIENT_ID\" | sha256sum | cut -d ' ' -f1)\" = '2c3578fafe24df327b321f59024e6ee89edac0b3f9747fc1360cee0ebcac0a41'\n# Pin the already deployed pilot version; never configure an unexpected Worker version.\nnode --input-type=module -e 'const endpoint=\"https://api.cloudflare.com/client/v4/accounts/f4e7da9b02077b67a28c51909f7e742d/workers/scripts/alabamabeachflag-api-staging/deployments\";const r=await fetch(endpoint,{headers:{Authorization:\"Bearer \"+process.env.CLOUDFLARE_API_TOKEN},redirect:\"error\"});if(!r.ok)throw Error(\"Cannot verify staging deployment\");const j=await r.json();const d=j.result?.deployments?.[0];if(d?.id!==\"f7bad428-1b60-4c74-9102-71b19d800558\"||d.versions?.length!==1||d.versions[0].version_id!==\"af99cbe8-0074-49c3-986e-0f10f66e9f7f\"||d.versions[0].percentage!==100)throw Error(\"Unexpected staging version\");'\n# Only modify one binding, not code, routes, schedules, or the administrator allowlist.\nprintf '%s' \"$ROUTINE_CLIENT_ID\" | npx --no-install wrangler secret put ACCESS_ROUTINE_EVENT_SERVICE_TOKENS --config wrangler.staging.jsonc"
         }
       ]
     }

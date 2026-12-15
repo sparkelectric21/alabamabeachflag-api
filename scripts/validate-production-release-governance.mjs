@@ -18,7 +18,7 @@ for (const name of files) fail(!allowedWorkflowNames.has(name), `unreviewed work
 // Its immutable commit, configuration, environment, credential scope, and commands are pinned.
 try {
 	const stagingSource = readFileSync(resolve(workflowDirectory, stagingPilotName), "utf8");
-	fail(createHash("sha256").update(stagingSource).digest("hex") !== "4ae80771c8a61fdc002456113ce110a35765c435acd8a8512be20a73b43e5055", "staging pilot workflow differs byte-for-byte from the reviewed definition");
+	fail(createHash("sha256").update(stagingSource).digest("hex") !== "0788420ffedf659b4a351c2b0a63cb2830d05b5f4e5834cf6a07a4fff43347f3", "staging pilot workflow differs byte-for-byte from the reviewed definition");
 } catch { failures.push("missing reviewed staging pilot workflow"); }
 let workflow;
 try {
