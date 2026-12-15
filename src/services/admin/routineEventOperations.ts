@@ -12,7 +12,7 @@ export function isRoutineEventOperation(request: Request, env: Env): boolean {
 		if (env.APP_ENVIRONMENT !== "production" || env.ABF_PRODUCTION_ROUTINE_EVENT_READ_ENABLED !== "true" || url.origin !== "https://www.alabamabeachflag.com") return false;
 		if (request.method !== "GET" && env.ABF_PRODUCTION_ROUTINE_EVENT_WRITE_ENABLED !== "true") return false;
 	} else return false;
-	const root = "/admin/service/admin";
+	const root = environment === "production" ? "/admin/service/operations/admin" : "/admin/service/admin";
 	if (request.method === "GET" && [
 		root + "/beach-events", root + "/provider-health", root + "/verification",
 		root + "/historical-data", root + "/environment-diagnostics",
