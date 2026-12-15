@@ -38,6 +38,25 @@ function mutateRelease(directory: string, change: (workflow: any) => void) {
 
 describe("production release governance", () => {
 	it("accepts the strict manual fail-closed release path", () => expect(governance().status).toBe(0));
+	it("rejects missing, altered, or production-capable staging pilot workflow", () => {
+		const filename = "abf-api-staging-release.yml";
+		const missing = governance((directory) => rmSync(resolve(directory, filename)));
+		expect(missing.status).toBe(1); expect(missing.stderr).toContain("missing reviewed staging pilot workflow");
+		for (const change of [
+			(w: any) => { w.on.push = {}; },
+			(w: any) => { w.jobs["deploy-staging-pilot"].environment = "ipaws-production-release"; },
+			(w: any) => { w.jobs["deploy-staging-pilot"].steps.at(-1).run = "npx wrangler deploy --config wrangler.jsonc"; },
+			(w: any) => { w.jobs["deploy-staging-pilot"].steps[1].with.ref = "main"; },
+			(w: any) => { w.jobs["deploy-staging-pilot"].steps.at(-1).env.CLOUDFLARE_API_TOKEN = "${{ secrets.CLOUDFLARE_API_TOKEN }}"; },
+		]) {
+			const result = governance((directory) => {
+				const file = resolve(directory, filename);
+				const workflow = JSON.parse(readFileSync(file, "utf8")); change(workflow);
+				writeFileSync(file, JSON.stringify(workflow));
+			});
+			expect(result.status).toBe(1); expect(result.stderr).toContain("staging pilot workflow differs byte-for-byte");
+		}
+	});
 	it("rejects the legacy production environment and any unreviewed replacement", () => {
 		for (const environment of ["ipaws-production", "production", "ipaws-production-release-unreviewed"]) {
 			const result = governance((directory) => mutateRelease(directory, (workflow) => { workflow.jobs["deploy-disabled-baseline"].environment = environment; }));
