@@ -177,6 +177,20 @@ describe("Cloudflare Access authentication", () => {
 	});
 });
 
+
+	describe("routine event token", () => {
+		const pilot = { APP_ENVIRONMENT: "staging", VERIFICATION_ALERT_ENVIRONMENT: "staging", HISTORICAL_DATA_ENVIRONMENT: "staging", ACCESS_ROUTINE_EVENT_SERVICE_TOKENS: "pilot-client.access" } as Partial<Env>;
+		it("allows the separate token on a staging event read but not general administration", async () => {
+			const jwt = await serviceToken({ common_name: "pilot-client.access" });
+			const headers = { "cf-access-jwt-assertion": jwt };
+			const allowed = new Request("https://staging.alabamabeachflag.com/admin/service/admin/beach-events", { headers });
+			expect(await authenticateAdminRequest(allowed, env(pilot), verifier)).toEqual({ method: "access", subject: "abf-ai-operations", role: "routine-event-operator" });
+			expect(await authenticateAdminRequest(request(jwt), env({ ...pilot, ACCESS_ALLOWED_SERVICE_TOKENS: "pilot-client.access" }), verifier)).toBeNull();
+			expect(await authenticateAdminRequest(allowed, env({ ...pilot, APP_ENVIRONMENT: "production" }), verifier)).toBeNull();
+			expect(await authenticateAdminRequest(allowed, env(), verifier)).toBeNull();
+		});
+	});
+
 describe("temporary shared-secret migration", () => {
 	it("accepts the shared secret only when the migration flag is explicitly enabled", async () => {
 		const result = await authenticateAdminRequest(
@@ -197,5 +211,45 @@ describe("temporary shared-secret migration", () => {
 			env({ ALLOW_LEGACY_REFRESH_SECRET: "true" }),
 			verifier,
 		)).toBeNull();
+	});
+});
+
+describe("restricted production event operator", () => {
+	const dedicated = "dedicated-routine-production-audience";
+	const prod = { APP_ENVIRONMENT: "production", VERIFICATION_ALERT_ENVIRONMENT: "production", HISTORICAL_DATA_ENVIRONMENT: "production", ACCESS_PRODUCTION_ROUTINE_EVENT_AUD: dedicated, ACCESS_PRODUCTION_ROUTINE_EVENT_SERVICE_TOKENS: "prod-routine.access", ABF_PRODUCTION_ROUTINE_EVENT_READ_ENABLED: "true", ABF_PRODUCTION_ROUTINE_EVENT_WRITE_ENABLED: "true" } as Partial<Env>;
+	const root = "https://www.alabamabeachflag.com/admin/service/admin";
+	const routineJWT = (claims: Record<string,unknown> = {}, aud = dedicated) => token({ sub: "", common_name: "prod-routine.access", ...claims }, issuer, aud);
+	const req = (jwt: string, path: string, method = "GET", origin = root) => new Request(origin + path, { method, headers: { "cf-access-jwt-assertion": jwt } });
+	it("allows only the dedicated production identity with both environment assertions and explicit gates", async () => {
+		const jwt = await routineJWT();
+		const read = req(jwt, "/beach-events");
+		const write = req(jwt, "/beach-events/imported-synthetic", "PATCH");
+		const expected = { method: "access", subject: "abf-ai-operations-production", role: "routine-event-operator" };
+		expect(await authenticateAdminRequest(read, env(prod), verifier)).toEqual(expected);
+		expect(await authenticateAdminRequest(write, env(prod), verifier)).toEqual(expected);
+		for (const flags of [{ ABF_PRODUCTION_ROUTINE_EVENT_READ_ENABLED: undefined }, { APP_ENVIRONMENT: undefined }, { HISTORICAL_DATA_ENVIRONMENT: "staging" }, { ACCESS_PRODUCTION_ROUTINE_EVENT_AUD: undefined }, { ACCESS_PRODUCTION_ROUTINE_EVENT_SERVICE_TOKENS: undefined }])
+			expect(await authenticateAdminRequest(read, env({ ...prod, ...flags } as Partial<Env>), verifier)).toBeNull();
+		expect(await authenticateAdminRequest(read, env({ ...prod, ABF_PRODUCTION_ROUTINE_EVENT_WRITE_ENABLED: "false" }), verifier)).toEqual(expected);
+		expect(await authenticateAdminRequest(write, env({ ...prod, ABF_PRODUCTION_ROUTINE_EVENT_WRITE_ENABLED: "false" }), verifier)).toBeNull();
+	});
+	it("does not accept the routine token on the regular admin audience or promote overlapping allowlists", async () => {
+		const regular = await routineJWT({}, audience);
+		expect(await authenticateAdminRequest(req(regular, "/beach-events"), env({ ...prod, ACCESS_ALLOWED_SERVICE_TOKENS: "prod-routine.access" }), verifier)).toBeNull();
+		const jwt = await routineJWT();
+		expect(await authenticateAdminRequest(req(jwt, "/beach-events"), env({ ...prod, ACCESS_ROUTINE_EVENT_SERVICE_TOKENS: "prod-routine.access" }), verifier)).toBeNull();
+		expect(await authenticateAdminRequest(req(jwt, "/beach-events"), env({ ...prod, ACCESS_AUD: dedicated }), verifier)).toBeNull();
+		expect(await authenticateAdminRequest(req(await routineJWT({ common_name: "allowed-client.access" }), "/beach-events"), env(prod), verifier)).toBeNull();
+		expect(await authenticateAdminRequest(req(await routineJWT({ sub: "human" }), "/beach-events"), env(prod), verifier)).toBeNull();
+		expect(await authenticateAdminRequest(req(await token({}, issuer, dedicated), "/beach-events"), env(prod), verifier)).toBeNull();
+		expect(await authenticateAdminRequest(request(await token()), env(prod), verifier)).toMatchObject({ subject: "admin@example.com" });
+		expect(await authenticateAdminRequest(request(await serviceToken()), env(prod), verifier)).toMatchObject({ subject: "access-service-token" });
+	});
+	it("rejects unsafe paths, alternate hosts, and all staging access for the production token", async () => {
+		const jwt = await routineJWT();
+		for (const [path,method] of [["/operational-control","GET"],["/official-alerts/health","GET"],["/information-reports","GET"],["/beach-events/notifications","GET"],["/beach-events","POST"],["/beach-events/imported-synthetic","DELETE"],["/beach-events/manual-synthetic","PATCH"],["/beach-events/imported-synthetic%2Fhistory","PATCH"],["/beach-events/imported-synthetic/history","PATCH"]])
+			expect(await authenticateAdminRequest(req(jwt,path,method),env(prod),verifier)).toBeNull();
+		for (const origin of ["https://staging.alabamabeachflag.com/admin/service/admin","https://alabamabeachflag.com/admin/service/admin","https://www.alabamabeachflag.com/admin","https://example.com/admin/service/admin"])
+			expect(await authenticateAdminRequest(req(jwt,"/beach-events","GET",origin),env(prod),verifier)).toBeNull();
+		expect(await authenticateAdminRequest(req(jwt,"/beach-events","GET","https://staging.alabamabeachflag.com/admin/service/admin"),env({...prod,APP_ENVIRONMENT:"staging",VERIFICATION_ALERT_ENVIRONMENT:"staging",HISTORICAL_DATA_ENVIRONMENT:"staging"}),verifier)).toBeNull();
 	});
 });
