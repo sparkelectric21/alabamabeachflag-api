@@ -85,7 +85,7 @@ export async function authenticateAdminRequest(
 		try {
 			const payload = await verifyToken(token, issuer, audiences);
 			const name = getName(payload);
-			if ((dedicatedAudience && getAudiences(payload).includes(dedicatedAudience)) || (name && productionNames.has(name))) return null;
+			if ((dedicatedValid && dedicatedAudience && getAudiences(payload).includes(dedicatedAudience)) || (name && productionNames.has(name))) return null;
 			if (name && stagingNames.has(name)) {
 				if (runtimeEnvironment(env) !== "staging" || !isRoutineEventOperation(request, env)) return null;
 				return { method: "access", subject: "abf-ai-operations", role: "routine-event-operator" };
