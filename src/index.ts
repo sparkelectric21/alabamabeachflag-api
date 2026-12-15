@@ -141,7 +141,13 @@ async function handleWeatherCompatibilityRequest(env: AppEnv): Promise<Response>
 export default {
 	async fetch(request: Request, env: AppEnv): Promise<Response> {
 		const url = new URL(request.url);
-		const sameOriginAdminPrefix = "/admin/service";
+		const productionOperationsPrefix = "/admin/service/operations";
+		const dedicatedOperations = url.pathname === productionOperationsPrefix || url.pathname.startsWith(`${productionOperationsPrefix}/`);
+		if (dedicatedOperations) {
+			const identity = await authenticateAdminRequest(request, env);
+			if (identity?.role !== "routine-event-operator" || identity.subject !== "abf-ai-operations-production") return forbiddenAdminResponse();
+		}
+		const sameOriginAdminPrefix = dedicatedOperations ? productionOperationsPrefix : "/admin/service";
 		const pathname = url.pathname.startsWith(`${sameOriginAdminPrefix}/`)
 			? url.pathname.slice(sameOriginAdminPrefix.length)
 			: url.pathname;
