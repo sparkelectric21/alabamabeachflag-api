@@ -217,7 +217,7 @@ describe("temporary shared-secret migration", () => {
 describe("restricted production event operator", () => {
 	const dedicated = "dedicated-routine-production-audience";
 	const prod = { APP_ENVIRONMENT: "production", VERIFICATION_ALERT_ENVIRONMENT: "production", HISTORICAL_DATA_ENVIRONMENT: "production", ACCESS_PRODUCTION_ROUTINE_EVENT_AUD: dedicated, ACCESS_PRODUCTION_ROUTINE_EVENT_SERVICE_TOKENS: "prod-routine.access", ABF_PRODUCTION_ROUTINE_EVENT_READ_ENABLED: "true", ABF_PRODUCTION_ROUTINE_EVENT_WRITE_ENABLED: "true" } as Partial<Env>;
-	const root = "https://www.alabamabeachflag.com/admin/service/admin";
+	const root = "https://www.alabamabeachflag.com/admin/service/operations/admin";
 	const routineJWT = (claims: Record<string,unknown> = {}, aud = dedicated) => token({ sub: "", common_name: "prod-routine.access", ...claims }, issuer, aud);
 	const req = (jwt: string, path: string, method = "GET", origin = root) => new Request(origin + path, { method, headers: { "cf-access-jwt-assertion": jwt } });
 	it("allows only the dedicated production identity with both environment assertions and explicit gates", async () => {
