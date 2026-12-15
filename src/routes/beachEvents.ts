@@ -229,7 +229,14 @@ export async function handleBeachEventsAdminUpdate(request: Request, env: Env, i
 	let changes: Record<string, unknown>; try { changes = await request.json(); } catch { return respond({ error: "invalid_json" }, 400); }
 	if (identity.role === "routine-event-operator") {
 		// Defense in depth: production writes still require the exact route and both gates.
-		if (runtimeEnvironment(env) === "production" && !isRoutineEventOperation(request, env)) return respond({ error: "Forbidden" }, 403);
+		if (runtimeEnvironment(env) === "production") {
+			if (!isRoutineEventOperation(request, env)) return respond({ error: "Forbidden" }, 403);
+			const provider = BEACH_EVENT_PROVIDERS.find(p => p.id === current.sourceFacts.providerId);
+			if (!provider || provider.mode !== "enabled" || provider.legalStatus !== "clear" || provider.authorityLevel === "organization" ||
+				evaluateBeachEventsControl(await readOperationalControl(env, now), now, provider.controlId).state !== "enabled") {
+				return respond({ error: "routine_event_control_not_enabled" }, 403);
+			}
+		}
 		const routineChanges = prepareRoutineEventChanges(current, changes, now);
 		if (!routineChanges) return respond({ error: "routine_event_review_required" }, 403);
 		changes = routineChanges;
