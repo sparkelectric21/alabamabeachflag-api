@@ -1,0 +1,14 @@
+# Isolated ABF staging pilot release
+
+This one-shot manual workflow is separate from the IPAWS production release. It deploys only the immutable pilot commit `0a29bf623f2c743dfd6a9dd8eeb05c46ef09ddd2` using the exact `wrangler.staging.jsonc` SHA-256 `effce69bf0195d8e27f90b9c6a4a18bedea40106bc9f462fb9b3edae1b5fbb44`. Changing the commit or configuration requires a new reviewed workflow and matching governance hash. It does not merge the pilot into main.
+
+Before dispatch:
+1. Review and merge only this workflow/governance PR. Do not merge the pilot or change the production workflow.
+2. In GitHub repository settings, create environment `abf-api-staging-release`, restrict deployment branches to main, require a trusted reviewer, prevent self-review where another authorized reviewer is available, and disallow administrative bypass where supported. Verify protections before setting the gate.
+3. Create a short-lived dedicated Cloudflare deployment API token with only the required account and zone permissions. Cloudflare account-level Workers edit permission may also technically permit editing other Workers in that account; a separate token name alone is not a resource-level security boundary. If that residual risk is not acceptable, use an isolated Cloudflare account instead. Store the token only in the protected environment secret `ABF_STAGING_CLOUDFLARE_API_TOKEN`; never in source, chat, logs, repository-wide secrets, or production environments. Do not reuse the production credential.
+4. Reconcile the current staging deployment, routes, D1 schema, existing variables and secret names, and staging-only bindings before deploying. The checked-in config disables schedules, live provider fetching, email notifications, and synthetic fixtures. The first release leaves routine service access disabled because its allowlist is unset.
+5. Only when ready, set environment variable `ABF_STAGING_RELEASE_ENABLED=true`. Dispatch from the main branch using the exact commit, configuration digest above, and confirmation `DEPLOY_ABF_STAGING_PILOT`. The workflow verifies the target, runs tests, dry-runs the bundle, rechecks the tree, and gives only the actual deployment step access to the environment secret.
+6. Verify the deployed staging Worker, route, isolated binding identifiers and labels, disabled email and schedules, and unauthenticated denial. Do not send test mutations to production.
+7. Disable the release gate and revoke the short-lived token after the pilot. Rollback changes code, not resource data; inspect staging deployment history before rollback.
+
+A successful release is not unattended report management. A separate restricted Cloudflare Access service identity and secure client transport are still required, followed by staging authorization, negative permission tests, audit readback, event lifecycle tests, and approval of any production rollout. No production service credential or production deploy is authorized by this workflow.
