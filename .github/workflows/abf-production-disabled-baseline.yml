@@ -1,0 +1,116 @@
+{
+  "name": "ABF production disabled-baseline promotion",
+  "on": {
+    "workflow_dispatch": {
+      "inputs": {
+        "approved_commit": {
+          "description": "Exact independently reviewed main commit",
+          "required": true,
+          "type": "string"
+        },
+        "approved_config_sha256": {
+          "description": "SHA-256 of reviewed wrangler.jsonc",
+          "required": true,
+          "type": "string"
+        },
+        "approved_version": {
+          "description": "Exact inactive Cloudflare main-build version UUID",
+          "required": true,
+          "type": "string"
+        },
+        "approved_previous_commit": {
+          "description": "Exact source commit of currently active rollback version",
+          "required": true,
+          "type": "string"
+        },
+        "approved_previous_version": {
+          "description": "Current approved rollback version UUID",
+          "required": true,
+          "type": "string"
+        },
+        "approved_previous_deployment": {
+          "description": "Current 100% deployment UUID",
+          "required": true,
+          "type": "string"
+        },
+        "approval_reference": {
+          "description": "Independent human change-approval reference",
+          "required": true,
+          "type": "string"
+        },
+        "confirmation": {
+          "description": "Type PROMOTE_ABF_DISABLED_BASELINE",
+          "required": true,
+          "type": "string"
+        }
+      }
+    }
+  },
+  "permissions": {
+    "contents": "read"
+  },
+  "concurrency": {
+    "group": "abf-production-disabled-baseline",
+    "cancel-in-progress": false
+  },
+  "jobs": {
+    "promote-disabled-baseline": {
+      "if": "github.ref == 'refs/heads/main'",
+      "runs-on": "ubuntu-latest",
+      "timeout-minutes": 25,
+      "environment": "abf-production-release",
+      "env": {
+        "RELEASE_ENABLED": "${{ vars.ABF_PRODUCTION_RELEASE_ENABLED }}",
+        "APPROVED_COMMIT": "${{ inputs.approved_commit }}",
+        "APPROVED_CONFIG_SHA256": "${{ inputs.approved_config_sha256 }}",
+        "APPROVED_VERSION": "${{ inputs.approved_version }}",
+        "APPROVED_PREVIOUS_COMMIT": "${{ inputs.approved_previous_commit }}",
+        "APPROVED_PREVIOUS_VERSION": "${{ inputs.approved_previous_version }}",
+        "APPROVED_PREVIOUS_DEPLOYMENT": "${{ inputs.approved_previous_deployment }}",
+        "APPROVAL_REFERENCE": "${{ inputs.approval_reference }}",
+        "CONFIRMATION": "${{ inputs.confirmation }}"
+      },
+      "steps": [
+        {
+          "name": "Check explicit release gate",
+          "shell": "bash",
+          "run": "set -euo pipefail\ntest \"$GITHUB_EVENT_NAME\" = workflow_dispatch\ntest \"$GITHUB_REF\" = refs/heads/main\ntest \"$RELEASE_ENABLED\" = approved-disabled-baseline\ntest \"$CONFIRMATION\" = PROMOTE_ABF_DISABLED_BASELINE\ntest \"$GITHUB_SHA\" = \"$APPROVED_COMMIT\""
+        },
+        {
+          "uses": "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+          "with": {
+            "ref": "${{ github.sha }}",
+            "persist-credentials": false,
+            "fetch-depth": 0
+          }
+        },
+        {
+          "uses": "actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020",
+          "with": {
+            "node-version": "24.21.0",
+            "cache": "npm"
+          }
+        },
+        {
+          "name": "Validate immutable checkout and approval",
+          "run": "node --input-type=module -e 'import {validateApproval,validateConfig,parseJsonc} from \"./scripts/promote-abf-production-disabled.mjs\"; import {readFileSync} from \"node:fs\"; import {createHash} from \"node:crypto\"; import {execFileSync} from \"node:child_process\"; validateApproval(process.env); const source=readFileSync(\"wrangler.jsonc\",\"utf8\"); if(createHash(\"sha256\").update(source).digest(\"hex\")!==process.env.APPROVED_CONFIG_SHA256 || execFileSync(\"git\",[\"rev-parse\",\"HEAD\"],{encoding:\"utf8\"}).trim()!==process.env.APPROVED_COMMIT) throw Error(\"immutable approval mismatch\"); validateConfig(parseJsonc(source));'"
+        },
+        {
+          "run": "npm ci"
+        },
+        {
+          "name": "Full release verification without credentials",
+          "run": "npm run validate:production-release-governance\nnpm run check\nnpm run typecheck:ipaws-production\nnpm run lint\nnpm run cf-typecheck\nnpm audit --omit=dev --audit-level=high\nnpm audit --audit-level=critical\nnode --test scripts/abf-production-release.test.mjs\nnpx --no-install wrangler deploy --dry-run --outdir /tmp/abf-production-disabled --config wrangler.jsonc"
+        },
+        {
+          "name": "Promote exact independently reviewed inactive version",
+          "env": {
+            "ABF_PRODUCTION_DEPLOY_TOKEN": "${{ secrets.ABF_PRODUCTION_DEPLOY_TOKEN }}",
+            "ABF_PRODUCTION_BUILD_READ_TOKEN": "${{ secrets.ABF_PRODUCTION_BUILD_READ_TOKEN }}"
+          },
+          "run": "node scripts/promote-abf-production-disabled.mjs"
+        }
+      ]
+    }
+  }
+}
