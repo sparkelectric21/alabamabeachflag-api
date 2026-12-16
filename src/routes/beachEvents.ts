@@ -1,4 +1,6 @@
 import type { AdminIdentity } from "../services/admin/auth";
+import { prepareRoutineEventChanges, isRoutineEventOperation } from "../services/admin/routineEventOperations";
+import { runtimeEnvironment } from "../config/stagingIsolation";
 import type { Env } from "../types";
 import { evaluateBeachEventsControl, readOperationalControl } from "../operationalControl/store";
 import { BEACH_EVENT_PROVIDERS } from "../beachEvents/providers";
@@ -225,6 +227,20 @@ export async function handleBeachEventsAdminUpdate(request: Request, env: Env, i
 	if (request.headers.get("If-Match") !== currentRevision) return respond({ error: "revision_conflict", currentRevision }, 412);
 	if (current.status === "completed" || current.status === "expired" || current.archivedAt) return respond({ error: "archived_event_read_only" }, 409);
 	let changes: Record<string, unknown>; try { changes = await request.json(); } catch { return respond({ error: "invalid_json" }, 400); }
+	if (identity.role === "routine-event-operator") {
+		// Defense in depth: production writes still require the exact route and both gates.
+		if (runtimeEnvironment(env) === "production") {
+			if (!isRoutineEventOperation(request, env)) return respond({ error: "Forbidden" }, 403);
+			const provider = BEACH_EVENT_PROVIDERS.find(p => p.id === current.sourceFacts.providerId);
+			if (!provider || provider.mode !== "enabled" || provider.legalStatus !== "clear" || provider.authorityLevel === "organization" ||
+				evaluateBeachEventsControl(await readOperationalControl(env, now), now, provider.controlId).state !== "enabled") {
+				return respond({ error: "routine_event_control_not_enabled" }, 403);
+			}
+		}
+		const routineChanges = prepareRoutineEventChanges(current, changes, now);
+		if (!routineChanges) return respond({ error: "routine_event_review_required" }, 403);
+		changes = routineChanges;
+	}
 	if (!changes || Object.keys(changes).some((key) => !EDITABLE.has(key))) return respond({ error: "invalid_changes" }, 400);
 	if (changes.status === "completed") return respond({ error: "completion_is_automatic" }, 409);
 	const acknowledgeAttention = changes.acknowledgeAttention === true;

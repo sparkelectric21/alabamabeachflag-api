@@ -1,11 +1,14 @@
 import { createRemoteJWKSet, jwtVerify, type JWTPayload, type JWTVerifyGetKey } from "jose";
 import type { Env } from "../../types";
+import { isRoutineEventOperation } from "./routineEventOperations";
+import { runtimeEnvironment } from "../../config/stagingIsolation";
 
 export type AdminAuthMethod = "access" | "legacy-secret";
 
 export interface AdminIdentity {
 	method: AdminAuthMethod;
 	subject: string;
+	role?: "routine-event-operator";
 }
 
 export type AccessTokenVerifier = (
@@ -68,11 +71,25 @@ export async function authenticateAdminRequest(
 ): Promise<AdminIdentity | null> {
 	const token = request.headers.get("cf-access-jwt-assertion");
 	if (token && env.ACCESS_TEAM_DOMAIN && env.ACCESS_AUD) {
+		const issuer = normalizedIssuer(env.ACCESS_TEAM_DOMAIN);
+		const audiences = [...csv(env.ACCESS_AUD)];
+		if (!audiences.length) return null;
+		const productionNames = csv(env.ACCESS_PRODUCTION_ROUTINE_EVENT_SERVICE_TOKENS);
+		const stagingNames = csv(env.ACCESS_ROUTINE_EVENT_SERVICE_TOKENS);
+		const dedicatedAudience = env.ACCESS_PRODUCTION_ROUTINE_EVENT_AUD?.trim().toLowerCase();
+		// A separate edge application audience is mandatory. Never treat it as
+		// a full-admin audience, even if configured in both lists by mistake.
+		const dedicatedValid = Boolean(dedicatedAudience && !audiences.includes(dedicatedAudience));
+		const getName = (payload: JWTPayload) => typeof payload.common_name === "string" ? payload.common_name.toLowerCase() : "";
+		const getAudiences = (payload: JWTPayload) => Array.isArray(payload.aud) ? payload.aud : typeof payload.aud === "string" ? [payload.aud] : [];
 		try {
-			const issuer = normalizedIssuer(env.ACCESS_TEAM_DOMAIN);
-			const audiences = [...csv(env.ACCESS_AUD)];
-			if (audiences.length === 0) return null;
 			const payload = await verifyToken(token, issuer, audiences);
+			const name = getName(payload);
+			if ((dedicatedValid && dedicatedAudience && getAudiences(payload).includes(dedicatedAudience)) || (name && productionNames.has(name))) return null;
+			if (name && stagingNames.has(name)) {
+				if (runtimeEnvironment(env) !== "staging" || !isRoutineEventOperation(request, env)) return null;
+				return { method: "access", subject: "abf-ai-operations", role: "routine-event-operator" };
+			}
 			if (authorized(payload, env)) {
 				const subject = typeof payload.common_name === "string"
 					? "access-service-token"
@@ -80,7 +97,19 @@ export async function authenticateAdminRequest(
 				return { method: "access", subject };
 			}
 		} catch {
-			// Authentication failures intentionally fall through to the isolated migration path.
+			// A token for the dedicated production application cannot pass the
+			// existing admin audience verification. Verify separately below.
+		}
+		if (dedicatedValid && dedicatedAudience) {
+			try {
+				const payload = await verifyToken(token, issuer, dedicatedAudience);
+				const name = getName(payload);
+				const tokenAudiences = getAudiences(payload);
+				if (tokenAudiences.length !== 1 || tokenAudiences[0] !== dedicatedAudience || payload.sub !== "" ||
+					!name || !productionNames.has(name) || stagingNames.has(name) ||
+					runtimeEnvironment(env) !== "production" || !isRoutineEventOperation(request, env)) return null;
+				return { method: "access", subject: "abf-ai-operations-production", role: "routine-event-operator" };
+			} catch { /* Preserve existing isolated legacy migration behavior. */ }
 		}
 	}
 
