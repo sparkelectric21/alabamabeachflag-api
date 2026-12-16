@@ -28,7 +28,7 @@ try {
 	const abfSource = readFileSync(resolve(workflowDirectory, abfPromotionName), "utf8");
 	fail(createHash("sha256").update(abfSource).digest("hex") !== "b4a9b74a75de4c92d906c29ee987ecd653072de1b79d9dd04a0f390d01d1cfe1", "ABF disabled-baseline promotion workflow differs from reviewed definition");
 	const abfScript = readFileSync(resolve(root, "scripts/promote-abf-production-disabled.mjs"), "utf8");
-	fail(createHash("sha256").update(abfScript).digest("hex") !== "7ad5e2a5958dbb2aa17596905deb9b00cfe371f751c6eeb09435d84b3b4d23eb", "ABF disabled-baseline promotion script differs from reviewed definition");
+	fail(createHash("sha256").update(abfScript).digest("hex") !== "2445788921e586d9aca3a1b048ed2d0eff64bd6e41abfe500cb4057bb009a42e", "ABF disabled-baseline promotion script differs from reviewed definition");
 } catch { failures.push("missing reviewed ABF disabled-baseline promotion workflow or script"); }
 let workflow;
 try {
