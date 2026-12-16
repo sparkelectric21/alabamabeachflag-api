@@ -7,7 +7,8 @@ const workflowDirectory = resolve(root, process.argv.find((value) => value.start
 const packagePath = resolve(root, process.argv.find((value) => value.startsWith("--package="))?.slice(10) ?? "package.json");
 const releaseName = "ipaws-production-disabled-baseline.yml";
 const stagingPilotName = "abf-api-staging-release.yml";
-const allowedWorkflowNames = new Set([releaseName, "ipaws-staging.yml", stagingPilotName]);
+const abfPromotionName = "abf-production-disabled-baseline.yml";
+const allowedWorkflowNames = new Set([releaseName, "ipaws-staging.yml", stagingPilotName, abfPromotionName]);
 const failures = [];
 const fail = (condition, message) => { if (condition) failures.push(message); };
 const exactKeys = (value, keys, label) => fail(!value || typeof value !== "object" || Object.keys(value).sort().join(",") !== [...keys].sort().join(","), `${label} has unapproved properties`);
@@ -20,6 +21,15 @@ try {
 	const stagingSource = readFileSync(resolve(workflowDirectory, stagingPilotName), "utf8");
 	fail(createHash("sha256").update(stagingSource).digest("hex") !== "0788420ffedf659b4a351c2b0a63cb2830d05b5f4e5834cf6a07a4fff43347f3", "staging pilot workflow differs byte-for-byte from the reviewed definition");
 } catch { failures.push("missing reviewed staging pilot workflow"); }
+// Additive exception only: the manual general-Worker promotion must be pinned
+// byte-for-byte, including the script that contains the sole live API request.
+// Neither the IPAWS nor the staging workflow is relaxed or repurposed.
+try {
+	const abfSource = readFileSync(resolve(workflowDirectory, abfPromotionName), "utf8");
+	fail(createHash("sha256").update(abfSource).digest("hex") !== "b4a9b74a75de4c92d906c29ee987ecd653072de1b79d9dd04a0f390d01d1cfe1", "ABF disabled-baseline promotion workflow differs from reviewed definition");
+	const abfScript = readFileSync(resolve(root, "scripts/promote-abf-production-disabled.mjs"), "utf8");
+	fail(createHash("sha256").update(abfScript).digest("hex") !== "7ad5e2a5958dbb2aa17596905deb9b00cfe371f751c6eeb09435d84b3b4d23eb", "ABF disabled-baseline promotion script differs from reviewed definition");
+} catch { failures.push("missing reviewed ABF disabled-baseline promotion workflow or script"); }
 let workflow;
 try {
 	const releaseSource = readFileSync(resolve(workflowDirectory, releaseName), "utf8");
@@ -70,7 +80,7 @@ if (workflow) {
 
 for (const name of files) {
 	const source = readFileSync(resolve(workflowDirectory, name), "utf8");
-	if (name === releaseName || name === stagingPilotName) continue;
+	if (name === releaseName || name === stagingPilotName || name === abfPromotionName) continue;
 	for (const pattern of [/\bwrangler\s+(?:deploy|versions\s+(?:deploy|upload)|rollback)\b(?![^\n]*--dry-run)/i, /\bnpm\s+run\s+deploy\b/i, /cloudflare\/wrangler-action|cloudflare\/pages-action|repository_dispatch|workflow_dispatch|workflow_call|pull_request_target|issue_comment|deployment_status/i, /api\.cloudflare\.com.*(?:workers|scripts|deployments|versions)/i])
 		fail(pattern.test(source), `deployment-capable mechanism is forbidden outside ${releaseName}: ${name}`);
 }
@@ -80,4 +90,4 @@ try { packageJson = JSON.parse(readFileSync(packagePath, "utf8")); } catch { fai
 fail(packageJson?.scripts?.deploy !== "node scripts/refuse-direct-production-deploy.mjs", "npm deploy must fail closed and direct operators to the reviewed release workflow");
 
 if (failures.length) { console.error(failures.map((failure) => `- ${failure}`).join("\n")); process.exit(1); }
-console.log("Production release governance passed (strict manual production and isolated staging pilot workflows; fail-closed direct deploy entry point).");
+console.log("Production release governance passed (strict manual IPAWS and ABF production, isolated staging pilot, and fail-closed direct deploy entry point).");
