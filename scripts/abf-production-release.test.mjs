@@ -6,7 +6,7 @@ import { resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import {
   parseJsonc, validateApproval, validateConfig, validatePair, validateBuilds,
-  validateDeployment, validateCron, SCRIPT_TAG, WORKER, BUILD_COMMAND
+  validateDeployment, validateCron, SCRIPT_TAG, WORKER, BUILD_COMMAND, ACCOUNT, api
 } from "./promote-abf-production-disabled.mjs";
 
 const config = parseJsonc(readFileSync(resolve(import.meta.dirname,"../wrangler.jsonc"),"utf8"));
@@ -89,6 +89,29 @@ test("active rollback and schedules must remain exact",()=>{
   assert.throws(()=>validateDeployment({id:dep,versions:[{version_id:id1,percentage:99},{version_id:id2,percentage:1}]},dep,id1));
   validateCron({schedules:config.triggers.crons.map(cron=>({cron}))},config);
   assert.throws(()=>validateCron({schedules:[]},config));
+});
+test("Cloudflare failures log only allowlisted operation, status and numeric codes without credentials or raw body",async t=>{
+  const token="fake-sensitive-test-credential", marker="sensitive-response-marker";
+  const path="/accounts/"+ACCOUNT+"/workers/scripts/"+WORKER+"/deployments";
+  const logs=[];
+  t.mock.method(console,"error",(...args)=>logs.push(args.join(" ")));
+  const fake=t.mock.method(globalThis,"fetch",async()=>new Response(JSON.stringify({success:false,errors:[{code:10000,message:marker},{code:marker,message:token}]}),{status:403}));
+  await assert.rejects(api(path,token),/cloudflare_api_failed/);
+  assert.match(logs[0],/operation=list_deployments reason=http_error http_status=403 error_codes=10000$/);
+  fake.mock.mockImplementation(async()=>{throw new Error(token+" "+marker);});
+  await assert.rejects(api(path,token),/cloudflare_api_failed/);
+  assert.match(logs[1],/operation=list_deployments reason=transport http_status=unavailable$/);
+  fake.mock.mockImplementation(async()=>new Response(JSON.stringify({success:false,errors:[{code:1234,message:marker}]}),{status:200}));
+  await assert.rejects(api(path,token),/cloudflare_api_failed/);
+  assert.match(logs[2],/operation=list_deployments reason=api_error http_status=200 error_codes=1234$/);
+  fake.mock.mockImplementation(async()=>new Response(marker,{status:502}));
+  await assert.rejects(api(path,token),/cloudflare_api_failed/);
+  assert.match(logs[3],/operation=list_deployments reason=http_error http_status=502$/);
+  assert.ok(logs.every(log=>!log.includes(token)&&!log.includes(marker)&&!log.includes(ACCOUNT)));
+  assert.equal(fake.mock.callCount(),4);
+  fake.mock.mockImplementation(async()=>new Response(JSON.stringify({success:true,result:{id:dep}}),{status:200}));
+  assert.deepEqual(await api(path,token),{id:dep});
+  assert.equal(logs.length,4);
 });
 test("CLI is inert without explicit approval; rejects before any git or Cloudflare request",()=>{
   const r=spawnSync(process.execPath,[resolve(import.meta.dirname,"promote-abf-production-disabled.mjs")],{env:{},encoding:"utf8",timeout:3000});

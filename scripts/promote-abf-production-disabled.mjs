@@ -146,15 +146,39 @@ function verifyTree(e) {
   assert(createHash("sha256").update(source).digest("hex") === e.APPROVED_CONFIG_SHA256, "configuration_digest_mismatch");
   return parseJsonc(source);
 }
-async function api(path, token, body) {
-  const r = await fetch(API_ROOT+path,{
-    method:body===undefined?"GET":"POST",
-    headers:{Authorization:"Bearer "+token,...(body===undefined?{}:{"Content-Type":"application/json"})},
-    body:body===undefined?undefined:JSON.stringify(body),redirect:"error",signal:AbortSignal.timeout(30000)
-  });
-  assert(r.ok,"cloudflare_api_failed");
-  const payload=await r.json();
-  assert(payload.success===true,"cloudflare_api_failed");
+// Emit only allowlisted operation names, status numbers and numeric error codes.
+// Never log a credential, request URL, response message/body, or transport exception.
+function apiOperation(path, method) {
+  if (path === WORKER_PATH+"/deployments") return method==="POST"?"create_deployment":"list_deployments";
+  if (path.startsWith(WORKER_PATH+"/versions/") && UUID.test(path.slice((WORKER_PATH+"/versions/").length))) return "get_version";
+  if (path === WORKER_PATH+"/schedules") return "get_schedules";
+  if (path === WORKER_PATH+"/subdomain") return "get_subdomain";
+  const base="/accounts/"+ACCOUNT+"/builds";
+  if (path.startsWith(base+"/builds?version_ids=")) return "build_version_provenance";
+  if (path===base+"/workers/"+SCRIPT_TAG+"/triggers") return "list_build_triggers";
+  return "unknown";
+}
+function failApi(operation, reason, status, payload) {
+  const codes=Array.isArray(payload?.errors)?payload.errors.map(x=>x?.code).filter(x=>Number.isSafeInteger(x)&&x>=0&&x<=99999999).slice(0,5):[];
+  const safeStatus=Number.isInteger(status)&&status>=100&&status<=599?String(status):"unavailable";
+  console.error("Cloudflare API request failed: operation="+operation+" reason="+reason+" http_status="+safeStatus+(codes.length?" error_codes="+codes.join(","):""));
+  throw new Error("cloudflare_api_failed");
+}
+export async function api(path, token, body) {
+  const method=body===undefined?"GET":"POST", operation=apiOperation(path,method);
+  let r;
+  try {
+    r=await fetch(API_ROOT+path,{
+      method,
+      headers:{Authorization:"Bearer "+token,...(body===undefined?{}:{"Content-Type":"application/json"})},
+      body:body===undefined?undefined:JSON.stringify(body),redirect:"error",signal:AbortSignal.timeout(30000)
+    });
+  } catch { failApi(operation,"transport",undefined); }
+  let payload;
+  try { payload=await r.json(); }
+  catch { failApi(operation,r.ok?"invalid_json":"http_error",r.status); }
+  if (!r.ok) failApi(operation,"http_error",r.status,payload);
+  if (payload?.success!==true) failApi(operation,"api_error",r.status,payload);
   return payload.result;
 }
 async function smoke() {
