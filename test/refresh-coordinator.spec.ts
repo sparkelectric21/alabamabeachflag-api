@@ -346,3 +346,18 @@ describe("Durable Object configuration", () => {
 		expect(config).toContain('"ALLOW_LEGACY_REFRESH_SECRET": "false"');
 	});
 });
+
+it("separates extraction and ledger failures without disclosing raw errors or repeating cache writes", async () => {
+	const log = vi.spyOn(console, "error").mockImplementation(() => {});
+	try {
+		for (const [stage, waterQuality] of [["extract", [null]], ["build_batch", []]] as const) {
+			const db = { prepare() { throw new Error("private-value"); } } as unknown as D1Database;
+			const h = harness({ "water-quality": vi.fn().mockResolvedValue({ ...payload(), waterQuality }) }, undefined, db);
+			expect((await h.core.run(request("water-quality", "test-" + stage, "scheduled"))).outcome).toBe("completed");
+			expect(writesFor(h, "water-quality")).toHaveLength(1);
+			expect(log.mock.calls.at(-1)?.join(" ")).toContain(stage);
+			expect(log.mock.calls.at(-1)?.join(" ")).toContain("failureRecorded=false");
+		}
+		expect(JSON.stringify(log.mock.calls)).not.toContain("private-value");
+	} finally { log.mockRestore(); }
+});

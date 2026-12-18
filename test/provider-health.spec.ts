@@ -130,3 +130,15 @@ describe("provider-health persistence and capture delivery", () => {
 		expect([...h.values.keys()].filter((key) => key.startsWith(PROVIDER_HEALTH_EVENT_PREFIX))).toEqual(eventKeys);
 	});
 });
+
+it("keeps historical calendar counts tied to the attempt that supplied them", () => {
+	const first = "2026-12-17T13:00:00.000Z";
+	const later = "2026-12-18T13:00:00.000Z";
+	const failed = { ...sharedFailure, provider: "orangeBeachCoastalResources", domain: "beach_events", errorReason: "zero_valid_quality_gate" };
+	const observed = evaluateProviderHealth(undefined, { ...failed, diagnostics: { totalVEventCount: 3, validVEventCount: 0, rejectedVEventCount: 3 } }, first).state;
+	const next = evaluateProviderHealth(observed, failed, later).state;
+	expect(next).toMatchObject({ lastFailureAt: later, lastDiagnosticsAt: first, lastDiagnostics: { rejectedVEventCount: 3 } });
+	const recovered = evaluateProviderHealth(next, { ...failed, affectedBeachCount: 0, diagnostics: { httpStatus: 304 } }, "2026-12-19T13:00:00.000Z").state;
+	expect(recovered.lastDiagnostics).toEqual({ httpStatus: 304 });
+	expect(recovered.lastDiagnosticsAt).toBe(recovered.lastSuccessAt);
+});

@@ -158,3 +158,23 @@ describe("provider-scoped beach-event refresh", () => {
 		} finally { vi.unstubAllGlobals(); }
 	});
 });
+
+it.each([0, 2])("preserves prior good state for zero valid events with %i rejections", async rejected => {
+	const h = memoryEnv();
+	const providerId = "orangeBeachCoastalResources";
+	const key = "beach-events:v1:ical-state:" + providerId;
+	const previous = JSON.stringify({ schemaVersion: 2, validators: { etag: "last-good" }, lastAcceptedCompleteness: "complete", lastCompleteValidCount: 1 });
+	h.values.set(key, previous);
+	const other = "beach-events:v1:ical-state:gulfStatePark";
+	h.values.set(other, previous);
+	const response = () => new Response(mixedCalendar(0, rejected), { headers: { "Content-Type": "text/calendar", ETag: "unverified" } });
+	const fetcher = vi.fn(async () => response()) as unknown as typeof fetch;
+	const result = await refreshBeachEvents(h.env, new Date("2026-12-18T13:00:00Z"), fetcher, { scope: { mode: "provider", providerId } });
+	expect(result).toMatchObject({ outcome: "failed", snapshot: null, refresh: { providers: [{
+		providerId, status: "failed", error: "zero_valid_quality_gate",
+		diagnostics: { totalVEventCount: rejected, validVEventCount: 0, rejectedVEventCount: rejected },
+	}] } });
+	expect(h.values.get(key)).toBe(previous);
+	expect(h.values.get(other)).toBe(previous);
+	expect(h.values.has(SNAPSHOT_KEY)).toBe(false);
+});

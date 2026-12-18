@@ -46,3 +46,18 @@ describe("historical diagnostics", () => {
 		expect((await response.json() as any).jobHealth.every((item: any) => item.status === "never_succeeded")).toBe(true);
 	});
 });
+
+it.each([
+	[840, "healthy", 0], [841, "late", 1], [8115, "late", 7275],
+] as const)("distinguishes age %i from excess for water history", async (minutes, status, excess) => {
+	const now = new Date("2026-12-18T15:15:00Z");
+	const jobs = [{ job: "water-quality", last_success_at: new Date(+now - minutes * 60000).toISOString() }];
+	for (const environment of ["production", "staging"]) {
+		const response = await handleHistoricalDiagnostics({ HISTORICAL_DATA: database([[], jobs, [], [], [], []]), HISTORICAL_DATA_ENVIRONMENT: environment } as Env, now);
+		const body = await response.json() as any;
+		expect(body.jobHealth.find((j: any) => j.job === "water-quality")).toMatchObject({
+			ageMinutesSinceSuccess: minutes, status: environment === "production" ? status : "not_scheduled",
+			minutesOverLimit: environment === "production" ? excess : null,
+		});
+	}
+});

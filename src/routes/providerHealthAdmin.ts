@@ -35,6 +35,7 @@ function sanitizeState(value: unknown) {
 		incidentActionable: state.incidentActionable,
 		monitoringEndedAt: iso(state.monitoringEndedAt), monitoringEndedReason: text(state.monitoringEndedReason, 40),
 		diagnostics: sanitizeProviderDiagnostics(state.lastDiagnostics),
+		diagnosticsAt: iso(state.lastDiagnosticsAt),
 	};
 }
 

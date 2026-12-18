@@ -33,11 +33,12 @@ export async function buildWaterQualityPayload(): Promise<WaterQualityCachePaylo
 		logInfo("Water Quality", "Finished refresh", {
 			durationMs: elapsedMs(startedAt),
 			count: waterQuality.length,
+			datedSamples: waterQuality.filter(sample => Boolean(sample.sampleDate)).length,
 		});
 		return payload;
 	} catch (error) {
 		logError("Water Quality", "Refresh failed", {
-			error: error instanceof Error ? error.message : String(error),
+			stage: "source_refresh",
 			durationMs: elapsedMs(startedAt),
 		});
 		throw error;
