@@ -1,5 +1,7 @@
 # Isolated ABF staging pilot release
 
+> **Historical instructions only.** The current pilot workflow dry-runs a bundle and configures a restricted identity. It does not deploy application code. Do not dispatch it for a new release. See [the staging candidate review](ABF_STAGING_CANDIDATE.md).
+
 This one-shot manual workflow is separate from the IPAWS production release. It deploys only the immutable pilot commit `0a29bf623f2c743dfd6a9dd8eeb05c46ef09ddd2` using the exact `wrangler.staging.jsonc` SHA-256 `effce69bf0195d8e27f90b9c6a4a18bedea40106bc9f462fb9b3edae1b5fbb44`. Changing the commit or configuration requires a new reviewed workflow and matching governance hash. It does not merge the pilot into main.
 
 Before dispatch:

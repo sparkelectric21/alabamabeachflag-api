@@ -8,13 +8,24 @@ const packagePath = resolve(root, process.argv.find((value) => value.startsWith(
 const releaseName = "ipaws-production-disabled-baseline.yml";
 const stagingPilotName = "abf-api-staging-release.yml";
 const abfPromotionName = "abf-production-disabled-baseline.yml";
-const allowedWorkflowNames = new Set([releaseName, "ipaws-staging.yml", stagingPilotName, abfPromotionName]);
+const candidateName = "abf-staging-candidate.yml";
+const allowedWorkflowNames = new Set([releaseName, "ipaws-staging.yml", stagingPilotName, abfPromotionName, candidateName]);
 const failures = [];
 const fail = (condition, message) => { if (condition) failures.push(message); };
 const exactKeys = (value, keys, label) => fail(!value || typeof value !== "object" || Object.keys(value).sort().join(",") !== [...keys].sort().join(","), `${label} has unapproved properties`);
 const files = readdirSync(workflowDirectory).filter((name) => /\.ya?ml$/i.test(name));
 
 for (const name of files) fail(!allowedWorkflowNames.has(name), `unreviewed workflow file is forbidden: ${name}`);
+// The new manual staging path is accepted only as this complete, reviewed set.
+for (const [file, digest] of [
+	[resolve(workflowDirectory, candidateName), "fa88e7d360526b295f62315de56e0ab9aa1096851ab778b1748d71ef872b0754"],
+	[resolve(root, "scripts/staging-candidate.mjs"), "17470d28998fcbda086faf7354084c4e8e73ba111351a4620ddde5699a4ba0f2"],
+	[resolve(root, "scripts/release-staging-candidate.mjs"), "bd5562c10f71dd84dc49daa54ec17975a35e2fe4b4f4482c242d0d5132a327c7"],
+]) {
+	try {
+		fail(createHash("sha256").update(readFileSync(file)).digest("hex") !== digest, "staging candidate control differs from review: " + file);
+	} catch { failures.push("missing staging candidate control: " + file); }
+}
 // The isolated staging pilot is a one-shot reviewed workflow, not a general exception.
 // Its immutable commit, configuration, environment, credential scope, and commands are pinned.
 try {
@@ -80,7 +91,7 @@ if (workflow) {
 
 for (const name of files) {
 	const source = readFileSync(resolve(workflowDirectory, name), "utf8");
-	if (name === releaseName || name === stagingPilotName || name === abfPromotionName) continue;
+	if (name === releaseName || name === stagingPilotName || name === abfPromotionName || name === candidateName) continue;
 	for (const pattern of [/\bwrangler\s+(?:deploy|versions\s+(?:deploy|upload)|rollback)\b(?![^\n]*--dry-run)/i, /\bnpm\s+run\s+deploy\b/i, /cloudflare\/wrangler-action|cloudflare\/pages-action|repository_dispatch|workflow_dispatch|workflow_call|pull_request_target|issue_comment|deployment_status/i, /api\.cloudflare\.com.*(?:workers|scripts|deployments|versions)/i])
 		fail(pattern.test(source), `deployment-capable mechanism is forbidden outside ${releaseName}: ${name}`);
 }
