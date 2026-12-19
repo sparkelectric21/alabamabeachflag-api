@@ -51,10 +51,10 @@ export async function getLatestWaterQuality(): Promise<WaterQuality[]> {
 
 		try {
 			results.push(await getWaterQualityForBeach(beach, location.reportUrl));
-		} catch (error) {
+		} catch {
 			logError("Water Quality", "Beach report unavailable", {
 				beachId: beach.id,
-				error: error instanceof Error ? error.message : "unknown_error",
+				stage: "workbook",
 			});
 
 			results.push({

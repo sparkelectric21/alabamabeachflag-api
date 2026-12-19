@@ -70,6 +70,14 @@ function normalize(input: HistoricalObservationInput): HistoricalObservationInpu
 	return { ...input, observedAt, fetchedAt };
 }
 
+type IngestionStage = "prepare" | "lookup" | "build_batch" | "commit_batch";
+
+export class HistoricalIngestionError extends Error {
+	constructor(readonly stage: IngestionStage, readonly failureRecorded: boolean, cause: unknown) {
+		super("Historical ingestion failed at " + stage, { cause });
+	}
+}
+
 export async function appendHistoricalObservations(
 	db: D1Database,
 	job: string,
@@ -78,18 +86,20 @@ export async function appendHistoricalObservations(
 ): Promise<HistoricalIngestionResult> {
 	const storedAt = now.toISOString();
 	const runId = crypto.randomUUID();
-	const normalized = inputs.map(normalize);
-	const rejected = normalized.filter((item) => !item).length;
-	const validInputs = normalized.filter((item): item is HistoricalObservationInput => Boolean(item));
-	const prepared = await Promise.all(validInputs.map(async (input) => ({
-		input,
-		...(await observationIdentity(input)),
-		sourceObservationKey: await sourceObservationIdentity(input),
-	})));
-	let inserted = 0;
-	let duplicates = 0;
-
+	let stage: IngestionStage = "prepare";
+	let rejected = 0;
 	try {
+		const normalized = inputs.map(normalize);
+		rejected = normalized.filter((item) => !item).length;
+		const validInputs = normalized.filter((item): item is HistoricalObservationInput => Boolean(item));
+		const prepared = await Promise.all(validInputs.map(async (input) => ({
+			input,
+			...(await observationIdentity(input)),
+			sourceObservationKey: await sourceObservationIdentity(input),
+		})));
+		let inserted = 0;
+		let duplicates = 0;
+		stage = "lookup";
 		const existing = prepared.length === 0 ? [] : await db.batch(prepared.map(({ logicalKey, revisionHash }) =>
 			db.prepare(`SELECT 1 AS present FROM historical_observations WHERE logical_key = ?1 AND revision_hash = ?2 LIMIT 1`)
 				.bind(logicalKey, revisionHash),
@@ -98,6 +108,7 @@ export async function appendHistoricalObservations(
 		inserted = pending.length;
 		duplicates = prepared.length - inserted;
 
+		stage = "build_batch";
 		const writes = pending.map(({ input, logicalKey, revisionHash, sourceObservationKey }) =>
 			db.prepare(`
 				INSERT OR IGNORE INTO historical_observations (
@@ -125,15 +136,20 @@ export async function appendHistoricalObservations(
 			(id, job, fetched_at, stored_at, attempted_count, inserted_count, duplicate_count, rejected_count, status)
 			VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'completed')`)
 			.bind(runId, job, inputs[0]?.fetchedAt ?? storedAt, storedAt, inputs.length, inserted, duplicates, rejected));
+		stage = "commit_batch";
 		await db.batch(writes);
 		return { attempted: inputs.length, inserted, duplicates, rejected };
 	} catch (error) {
+		// Preserve the existing database write contract. Preparation errors never touched D1.
+		if (stage === "prepare") throw new HistoricalIngestionError(stage, false, error);
 		try {
 			await db.prepare(`INSERT INTO historical_ingestion_runs
 				(id, job, fetched_at, stored_at, attempted_count, inserted_count, duplicate_count, rejected_count, status, error_code)
 				VALUES (?1, ?2, ?3, ?4, ?5, 0, 0, ?6, 'failed', 'atomic_batch_failed')`)
 				.bind(runId, job, inputs[0]?.fetchedAt ?? storedAt, storedAt, inputs.length, rejected).run();
-		} catch { /* The original error is more useful and the live pipeline will isolate it. */ }
-		throw error;
+		} catch {
+			throw new HistoricalIngestionError(stage, false, error);
+		}
+		throw new HistoricalIngestionError(stage, true, error);
 	}
 }

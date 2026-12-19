@@ -106,6 +106,9 @@ export function evaluateProviderHealth(
 	const affected = normalizedCount(observation.affectedBeachCount);
 	const expected = normalizedCount(observation.expectedBeachCount);
 	const failed = affected > 0;
+	// Retain the last useful diagnostics, but never redate them on a later observation.
+	const diagnostics = sanitizeProviderDiagnostics(observation.diagnostics);
+	const diagnosticUpdate = diagnostics ? { lastDiagnostics: diagnostics, lastDiagnosticsAt: now } : {};
 	const base = previous?.provider === observation.provider && previous.domain === observation.domain
 		? previous
 		: initial(observation, now);
@@ -126,7 +129,7 @@ export function evaluateProviderHealth(
 			ingestionMode: mode,
 			monitoringStatus: mode === "monitorOnly" ? "monitoring" : "actionable",
 			incidentActionable: Boolean(base.activeIncidentId),
-			...(sanitizeProviderDiagnostics(observation.diagnostics) ? { lastDiagnostics: sanitizeProviderDiagnostics(observation.diagnostics) } : {}),
+			...diagnosticUpdate,
 		};
 		if (!base.activeIncidentId) return { state: { ...next, alertState: "clear" } };
 		const recoveryThreshold = base.incidentKind === "isolated" ? 2 : 1;
@@ -166,7 +169,7 @@ export function evaluateProviderHealth(
 		ingestionMode: mode,
 		monitoringStatus: mode === "monitorOnly" ? "monitoring" : "actionable",
 		incidentActionable: Boolean(base.activeIncidentId),
-		...(sanitizeProviderDiagnostics(observation.diagnostics) ? { lastDiagnostics: sanitizeProviderDiagnostics(observation.diagnostics) } : {}),
+		...diagnosticUpdate,
 	};
 
 	if (base.activeIncidentId) {

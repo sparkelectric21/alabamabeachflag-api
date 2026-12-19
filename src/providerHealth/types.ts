@@ -55,6 +55,7 @@ export interface ProviderHealthState {
 	monitoringEndedAt?: string;
 	monitoringEndedReason?: "monitoring_ended" | "provider_disabled" | "manual_only" | "provider_retired";
 	lastDiagnostics?: ProviderFetchDiagnostics;
+	lastDiagnosticsAt?: string;
 	updatedAt: string;
 }
 

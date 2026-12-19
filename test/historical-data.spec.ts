@@ -85,7 +85,7 @@ describe("historical data foundation", () => {
 
 	it("rolls back an atomic batch and persists a visible failed run", async () => {
 		const db = new MemoryD1(); db.failAtomicBatch = true;
-		await expect(appendHistoricalObservations(db as unknown as D1Database, "beach-conditions", [record()])).rejects.toThrow("injected_atomic_failure");
+		await expect(appendHistoricalObservations(db as unknown as D1Database, "beach-conditions", [record()])).rejects.toMatchObject({ stage: "commit_batch", failureRecorded: true, cause: new Error("injected_atomic_failure") });
 		expect(db.rows).toHaveLength(0);
 		expect(db.runs).toContainEqual({ status: "failed", errorCode: "atomic_batch_failed" });
 	});
@@ -105,4 +105,27 @@ describe("historical data foundation", () => {
 	it("does not collect unavailable or malformed measurements", () => {
 		expect(extractHistoricalObservations("water-quality", { generatedAt: "2026-08-08T12:00:00Z", waterQuality: [{ beachId: "x", sampleDate: null, enterococcus: Number.NaN, advisory: false }] })).toEqual([]);
 	});
+});
+
+it("separates preparation failures from lookup failures and protects the ledger", async () => {
+	const db = new MemoryD1();
+	const broken = record({ revisionMetadata: { bad: 1n } });
+	await expect(appendHistoricalObservations(db as unknown as D1Database, "water-quality", [broken]))
+		.rejects.toMatchObject({ stage: "prepare", failureRecorded: false });
+	expect(db.runs).toEqual([]);
+	db.batch = async () => { throw new Error("unavailable"); };
+	await expect(appendHistoricalObservations(db as unknown as D1Database, "water-quality", [record()]))
+		.rejects.toMatchObject({ stage: "lookup", failureRecorded: true });
+	expect(db.runs.map(row => row.status)).toEqual(["failed"]);
+	expect(db.rows).toHaveLength(0);
+});
+
+it("records completed runs separately from new water samples", async () => {
+	const db = new MemoryD1();
+	const append = (inputs: HistoricalObservationInput[]) => appendHistoricalObservations(db as unknown as D1Database, "water-quality", inputs);
+	const samples = extractHistoricalObservations("water-quality", { generatedAt: "2026-08-08T23:30:00Z", waterQuality: [{ beachId: "cotton-bayou", sampleDate: "2026-08-03", enterococcus: 41, advisory: false, status: "elevated" }] });
+	expect((await append(samples)).inserted).toBe(2);
+	expect(await append(samples)).toMatchObject({ inserted: 0, duplicates: 2 });
+	expect(await append([])).toMatchObject({ attempted: 0, inserted: 0 });
+	expect(db.runs.map(run => run.status)).toEqual(["completed", "completed", "completed"]);
 });
