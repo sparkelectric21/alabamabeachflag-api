@@ -4,7 +4,7 @@
  * The returned envelope is deliberately distinct from a live dashboard payload.
  */
 import type { Env } from "../types";
-import { externalEmailAllowed, liveProviderFetchAllowed, syntheticFixturesAllowed } from "../config/stagingIsolation";
+import { runtimeEnvironment } from "../config/stagingIsolation";
 import { sha256Hex, type AlertBaldwinAuthPolicy, type AlertBaldwinTrustedAttestation } from "../services/alertBaldwin/auth";
 import { compareAlertBaldwin, type OfficialCityEvidence } from "../services/alertBaldwin/compare";
 import type { AlertBaldwinComparison } from "../services/alertBaldwin/contracts";
@@ -203,18 +203,27 @@ export interface AlertBaldwinStagingFixtureResult {
   checks: readonly FixtureCheck[];
 }
 
-function permittedDisabledFlag(value: string | undefined): boolean {
-  return value === "false";
+// Only these inert scalar values may enter the fixture runner. No application
+// storage, transport, credentials, or provider bindings are in its contract.
+export type AlertBaldwinFixtureEnvironment = Pick<Env,
+  "APP_ENVIRONMENT" | "VERIFICATION_ALERT_ENVIRONMENT" | "HISTORICAL_DATA_ENVIRONMENT"
+  | "STAGING_SYNTHETIC_FIXTURES_ENABLED" | "STAGING_LIVE_PROVIDER_FETCH_ENABLED"
+  | "STAGING_EXTERNAL_EMAIL_ENABLED"
+>;
+
+export function alertBaldwinFixtureEnvironmentAllowed(env: AlertBaldwinFixtureEnvironment): boolean {
+  return runtimeEnvironment(env) === "staging"
+    && env.STAGING_SYNTHETIC_FIXTURES_ENABLED === "true"
+    && env.STAGING_LIVE_PROVIDER_FETCH_ENABLED === "false"
+    && env.STAGING_EXTERNAL_EMAIL_ENABLED === "false";
 }
 
 /** No external input beyond the deployment labels and explicit fixture gate.
- * Never call from a Worker route or a live dashboard integration. Results
- * are fixed-clock synthetic comparisons with no raw content or internal digests.
+ * Never call from a deployed Worker route or a live dashboard integration.
+ * Results are fixed-clock synthetic comparisons, with no raw mail or digests.
  */
-export async function runAlertBaldwinStagingFixture(env: Env): Promise<AlertBaldwinStagingFixtureResult> {
-  if (!syntheticFixturesAllowed(env) || liveProviderFetchAllowed(env) || externalEmailAllowed(env)
-    || !permittedDisabledFlag(env.STAGING_LIVE_PROVIDER_FETCH_ENABLED)
-    || !permittedDisabledFlag(env.STAGING_EXTERNAL_EMAIL_ENABLED)) {
+export async function runAlertBaldwinStagingFixture(env: AlertBaldwinFixtureEnvironment): Promise<AlertBaldwinStagingFixtureResult> {
+  if (!alertBaldwinFixtureEnvironmentAllowed(env)) {
     throw new Error("synthetic_fixture_mode_disabled");
   }
 
