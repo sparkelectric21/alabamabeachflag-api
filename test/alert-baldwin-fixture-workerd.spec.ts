@@ -29,7 +29,7 @@ test("actual isolated local workerd executes only fixed authenticated synthetic 
   // newly introduced dev-dependency versions.
   const wranglerRequire = createRequire(require.resolve("wrangler/package.json"));
   const { build } = wranglerRequire("esbuild") as typeof import("esbuild");
-  const { Miniflare, createFetchMock } = wranglerRequire("miniflare") as typeof import("miniflare");
+  const { Miniflare } = wranglerRequire("miniflare") as typeof import("miniflare");
   const bundled = await build({
     absWorkingDir: apiRoot,
     entryPoints: [fixturePath],
@@ -63,25 +63,35 @@ test("actual isolated local workerd executes only fixed authenticated synthetic 
   const baseline = await runAlertBaldwinStagingFixture(vars as unknown as Env);
   const headers = { Authorization: "Bearer " + token };
   const script = bundled.outputFiles[0].text;
-  async function withRuntime(bindings: Record<string, string>, fn: (runtime: InstanceType<typeof Miniflare>) => Promise<void>) {
-    // No interceptors are registered: all outbound network requests fail.
-    const fetchMock = createFetchMock();
-    fetchMock.disableNetConnect();
+  const blockMarker = "synthetic-outbound-blocked";
+  async function withRuntime(
+    bindings: Record<string, string>,
+    fn: (runtime: InstanceType<typeof Miniflare>) => Promise<void>,
+    runtimeScript = script,
+    expectedOutboundAttempts = 0,
+  ) {
+    // Miniflare v5 removed fetchMock. The lock-pinned upstream README
+    // documents outboundService as the handler for all global fetch/connect
+    // requests. Never forward, log, or inspect their content.
+    let outboundAttempts = 0;
     const mf = new Miniflare({
       host: "127.0.0.1",
       port: 0,
       modules: true,
-      script,
+      script: runtimeScript,
       compatibilityDate: "2026-06-27",
       bindings,
-      fetchMock,
+      outboundService: () => {
+        outboundAttempts++;
+        return new Response(blockMarker, { status: 503 });
+      },
     });
     try {
       assert.deepEqual(Object.keys(await mf.getBindings()).sort(), Object.keys(bindings).sort());
       await fn(mf);
+      assert.equal(outboundAttempts, expectedOutboundAttempts, "unexpected local runtime outbound attempts");
     } finally {
       await mf.dispose();
-      await fetchMock.close();
     }
   }
   async function checkDenied(
@@ -98,6 +108,17 @@ test("actual isolated local workerd executes only fixed authenticated synthetic 
     assert.doesNotMatch(json, /fixtureOnly|automaticFailoverEnabled|primaryFlag|messageDigest|Bearer |@|https?:|[a-f0-9]{64}|Error:|stack/i);
     assert.equal(json.includes(token), false);
   }
+
+  // A separate inert canary proves the deny handler is effective, not merely
+  // configured. The reserved .invalid address cannot represent a real host;
+  // expected response is produced by the local deny handler, not the network.
+  await withRuntime({}, async (runtime) => {
+    const response = await runtime.dispatchFetch("http://127.0.0.1/__fixture/outbound-canary");
+    assert.equal(response.status, 503);
+    assert.equal(await response.text(), blockMarker);
+  }, `export default {
+    async fetch() { return fetch("https://abf-isolation-canary.invalid/probe"); }
+  }`, 1);
 
   await withRuntime(vars, async (runtime) => {
     await checkDenied(runtime, fixtureUrl, { method: "POST" }, 403);
