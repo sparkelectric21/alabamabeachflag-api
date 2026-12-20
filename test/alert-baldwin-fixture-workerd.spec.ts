@@ -29,7 +29,7 @@ test("actual isolated local workerd executes only fixed authenticated synthetic 
   // newly introduced dev-dependency versions.
   const wranglerRequire = createRequire(require.resolve("wrangler/package.json"));
   const { build } = wranglerRequire("esbuild") as typeof import("esbuild");
-  const { Miniflare } = wranglerRequire("miniflare") as typeof import("miniflare");
+  const { Miniflare, convertV4MiniflareOptions } = wranglerRequire("miniflare") as typeof import("miniflare");
   const bundled = await build({
     absWorkingDir: apiRoot,
     entryPoints: [fixturePath],
@@ -70,24 +70,62 @@ test("actual isolated local workerd executes only fixed authenticated synthetic 
     runtimeScript = script,
     expectedOutboundAttempts = 0,
   ) {
-    // Miniflare v5 removed fetchMock. The lock-pinned upstream README
-    // documents outboundService as the handler for all global fetch/connect
-    // requests. Never forward, log, or inspect their content.
+    // Miniflare v5 removed fetchMock and uses a strict workers/config/dev
+    // schema. Its lock-pinned tag exports this maintained v4-to-v5 converter
+    // which explicitly maps inline modules, text bindings and the local
+    // outbound deny callback. No deployment or remote configuration is read.
     let outboundAttempts = 0;
-    const mf = new Miniflare({
+    const denyOutbound = () => {
+      outboundAttempts++;
+      return new Response(blockMarker, { status: 503 });
+    };
+    const workerName = "abf-local-fixture";
+    const v4Options = {
       host: "127.0.0.1",
       port: 0,
+      name: workerName,
       modules: true,
       script: runtimeScript,
       compatibilityDate: "2026-06-27",
       bindings,
-      outboundService: () => {
-        outboundAttempts++;
-        return new Response(blockMarker, { status: 503 });
-      },
-    });
+      outboundService: denyOutbound,
+      unsafeRegisterWorker: false,
+    };
+    assert.equal(typeof convertV4MiniflareOptions, "function", "expected lock-pinned Miniflare v5 converter");
+    const options = convertV4MiniflareOptions(v4Options);
+    assert.equal(options.host, "127.0.0.1");
+    assert.equal(options.port, 0);
+    assert.equal(options.workers.length, 1);
+    const worker = options.workers[0];
+    assert.equal(worker.config.name, workerName);
+    assert.equal(worker.config.compatibilityDate, v4Options.compatibilityDate);
+    assert.equal(worker.dev?.unsafeRegisterWorker, false);
+    assert.equal(worker.dev?.remoteProxyConnectionString, undefined);
+    assert.equal(worker.dev?.outboundService?.type, "fetcher");
+    assert.ok(worker.dev?.outboundService?.type === "fetcher" && worker.dev.outboundService.handler === denyOutbound);
+    assert.ok(!worker.config.triggers?.length);
+    assert.ok(!worker.config.assets);
+    assert.ok(!worker.config.tailConsumers?.length);
+    assert.deepEqual(Object.keys(worker.config.exports ?? {}), []);
+    const manifest = worker.config.manifest;
+    assert.ok(manifest);
+    assert.deepEqual(Object.keys(manifest.modules), [manifest.mainModule]);
+    assert.equal(manifest.modules[manifest.mainModule].type, "esm");
+    assert.ok(manifest.modules[manifest.mainModule].contents === runtimeScript);
+    const convertedBindings = worker.config.env ?? {};
+    assert.deepEqual(Object.keys(convertedBindings).sort(), Object.keys(bindings).sort());
+    for (const [key, value] of Object.entries(bindings)) {
+      const binding = convertedBindings[key];
+      assert.ok(binding?.type === "text", "expected only text binding");
+      assert.ok(binding.value === value, "unexpected local text binding value");
+    }
+    const mf = new Miniflare(options);
     try {
-      assert.deepEqual(Object.keys(await mf.getBindings()).sort(), Object.keys(bindings).sort());
+      const actualBindings = await mf.getBindings(workerName);
+      assert.deepEqual(Object.keys(actualBindings).sort(), Object.keys(bindings).sort());
+      for (const [key, value] of Object.entries(bindings)) {
+        assert.ok(actualBindings[key] === value, "unexpected runtime local binding value");
+      }
       await fn(mf);
       assert.equal(outboundAttempts, expectedOutboundAttempts, "unexpected local runtime outbound attempts");
     } finally {
