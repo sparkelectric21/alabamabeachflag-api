@@ -11,7 +11,8 @@ const abfPromotionName = "abf-production-disabled-baseline.yml";
 const candidateName = "abf-staging-candidate.yml";
 const scopeCheckName = "abf-staging-credential-check.yml";
 const apiOnlyName = "abf-staging-api-only.yml";
-const allowedWorkflowNames = new Set([releaseName, "ipaws-staging.yml", stagingPilotName, abfPromotionName, candidateName, scopeCheckName, apiOnlyName]);
+const siteOnlyName = "abf-staging-site-only.yml";
+const allowedWorkflowNames = new Set([releaseName, "ipaws-staging.yml", stagingPilotName, abfPromotionName, candidateName, scopeCheckName, apiOnlyName, siteOnlyName]);
 const failures = [];
 const fail = (condition, message) => { if (condition) failures.push(message); };
 const exactKeys = (value, keys, label) => fail(!value || typeof value !== "object" || Object.keys(value).sort().join(",") !== [...keys].sort().join(","), `${label} has unapproved properties`);
@@ -20,6 +21,9 @@ const files = readdirSync(workflowDirectory).filter((name) => /\.ya?ml$/i.test(n
 for (const name of files) fail(!allowedWorkflowNames.has(name), `unreviewed workflow file is forbidden: ${name}`);
 // The new manual staging path is accepted only as this complete, reviewed set.
 for (const [file, digest] of [
+	[resolve(workflowDirectory, siteOnlyName), "31190bf9b6c418ad814a21c2b401c3dade58c5f16d1dc4377e3772e693fff507"],
+	[resolve(root, "scripts/staging-site-only.mjs"), "5179afcb4788944ba9f5062af804ba703ef26e1c96d98a3ca0485d45b4ce78c6"],
+	[resolve(root, "scripts/staging-site-only.test.mjs"), "b99043c19ba39248bcfe84c616b8af0a490a0c6b7d3b8f1c64884557b2350b15"],
 	[resolve(workflowDirectory, apiOnlyName), "81abfda6e67885a5e2f13a39594ca886fb36ef9f97541c7402208b6d52b02cec"],
 	[resolve(root, "scripts/staging-api-only.mjs"), "4202d85aaebbc30d64e40de380667a3e7a1999a13567ab6e005aba278d9ef2ce"],
 	[resolve(workflowDirectory, scopeCheckName), "1f98f62f38c3f7dbe63b85239c91c9344d7cf42951717f140a497564b30f8736"],
@@ -96,7 +100,7 @@ if (workflow) {
 
 for (const name of files) {
 	const source = readFileSync(resolve(workflowDirectory, name), "utf8");
-	if (name === releaseName || name === stagingPilotName || name === abfPromotionName || name === candidateName || name === scopeCheckName || name === apiOnlyName) continue;
+	if (name === releaseName || name === stagingPilotName || name === abfPromotionName || name === candidateName || name === scopeCheckName || name === apiOnlyName || name === siteOnlyName) continue;
 	for (const pattern of [/\bwrangler\s+(?:deploy|versions\s+(?:deploy|upload)|rollback)\b(?![^\n]*--dry-run)/i, /\bnpm\s+run\s+deploy\b/i, /cloudflare\/wrangler-action|cloudflare\/pages-action|repository_dispatch|workflow_dispatch|workflow_call|pull_request_target|issue_comment|deployment_status/i, /api\.cloudflare\.com.*(?:workers|scripts|deployments|versions)/i])
 		fail(pattern.test(source), `deployment-capable mechanism is forbidden outside ${releaseName}: ${name}`);
 }

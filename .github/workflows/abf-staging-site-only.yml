@@ -1,0 +1,184 @@
+{
+  "name": "ABF isolated staging dashboard Worker only",
+  "on": {
+    "workflow_dispatch": {
+      "inputs": {
+        "mode": {
+          "type": "choice",
+          "required": true,
+          "default": "verify",
+          "options": [
+            "verify",
+            "scope",
+            "release"
+          ],
+          "description": "Verify only, protected GET-only scope check, or separately protected dashboard release"
+        },
+        "confirmation": {
+          "type": "string",
+          "required": true,
+          "description": "VERIFY_STAGING_SITE_ONLY, VERIFY_STAGING_SITE_SCOPE, or RELEASE_STAGING_SITE_ONLY"
+        },
+        "site_commit": {
+          "type": "string",
+          "required": true,
+          "description": "Reviewed dashboard commit"
+        }
+      }
+    }
+  },
+  "permissions": {
+    "contents": "read"
+  },
+  "concurrency": {
+    "group": "abf-api-staging-release",
+    "cancel-in-progress": false
+  },
+  "env": {
+    "MODE": "${{ inputs.mode }}",
+    "CONFIRM": "${{ inputs.confirmation }}",
+    "WRANGLER_SEND_METRICS": "false",
+    "SITE_COMMIT": "${{ inputs.site_commit }}"
+  },
+  "jobs": {
+    "build": {
+      "if": "github.repository == 'sparkelectric21/alabamabeachflag-api' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && github.run_attempt == 1",
+      "runs-on": "ubuntu-latest",
+      "timeout-minutes": 35,
+      "outputs": {
+        "digest": "${{ steps.seal.outputs.digest }}"
+      },
+      "steps": [
+        {
+          "uses": "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+          "with": {
+            "path": "control",
+            "repository": "sparkelectric21/alabamabeachflag-api",
+            "ref": "${{ github.sha }}",
+            "persist-credentials": false,
+            "fetch-depth": 0
+          }
+        },
+        {
+          "uses": "actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020",
+          "with": {
+            "node-version": "24.21.0"
+          }
+        },
+        {
+          "name": "Verify reviewed release controls",
+          "working-directory": "control",
+          "shell": "bash",
+          "run": "node scripts/validate-production-release-governance.mjs\necho 'c6c883cd6debf36ada54d4570423211dd2ef36dd8d57d29bbba12137fa4db2a0  package.json' | sha256sum --check\necho '2bf4b2e57cf6ee163b27a4bde2948c81d2bdfff1292275e14304f5f9270dd6fe  package-lock.json' | sha256sum --check"
+        },
+        {
+          "name": "Test release controls",
+          "working-directory": "control",
+          "shell": "bash",
+          "run": "node --test scripts/staging-candidate.test.mjs scripts/abf-production-release.test.mjs scripts/staging-api-only.test.mjs scripts/staging-site-only.test.mjs"
+        },
+        {
+          "uses": "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+          "with": {
+            "path": "site",
+            "repository": "sparkelectric21/alabamabeachflag-site",
+            "ref": "be2504133d2c80ba3fa04d2e44d889700daf0e3f",
+            "persist-credentials": false,
+            "fetch-depth": 1
+          }
+        },
+        {
+          "name": "Verify pinned sources and dispatch",
+          "working-directory": "control",
+          "shell": "bash",
+          "run": "node scripts/staging-site-only.mjs sources"
+        },
+        {
+          "name": "Check dashboard candidate",
+          "working-directory": "site",
+          "shell": "bash",
+          "run": "npm run check"
+        },
+        {
+          "name": "Seal only the reviewed dashboard assets",
+          "working-directory": "control",
+          "shell": "bash",
+          "run": "node scripts/staging-site-only.mjs pack",
+          "id": "seal"
+        },
+        {
+          "uses": "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
+          "with": {
+            "name": "abf-staging-site-only",
+            "path": "site-only-candidate/",
+            "if-no-files-found": "error",
+            "retention-days": 3
+          }
+        }
+      ]
+    },
+    "site": {
+      "if": "github.repository == 'sparkelectric21/alabamabeachflag-api' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && github.run_attempt == 1 && (inputs.mode == 'scope' || inputs.mode == 'release')",
+      "needs": [
+        "build"
+      ],
+      "environment": "abf-site-staging-release",
+      "runs-on": "ubuntu-latest",
+      "timeout-minutes": 15,
+      "steps": [
+        {
+          "uses": "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+          "with": {
+            "path": "control",
+            "repository": "sparkelectric21/alabamabeachflag-api",
+            "ref": "${{ github.sha }}",
+            "persist-credentials": false,
+            "fetch-depth": 0
+          }
+        },
+        {
+          "uses": "actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020",
+          "with": {
+            "node-version": "24.21.0"
+          }
+        },
+        {
+          "name": "Verify reviewed release controls",
+          "working-directory": "control",
+          "shell": "bash",
+          "run": "node scripts/validate-production-release-governance.mjs\necho 'c6c883cd6debf36ada54d4570423211dd2ef36dd8d57d29bbba12137fa4db2a0  package.json' | sha256sum --check\necho '2bf4b2e57cf6ee163b27a4bde2948c81d2bdfff1292275e14304f5f9270dd6fe  package-lock.json' | sha256sum --check"
+        },
+        {
+          "uses": "actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093",
+          "with": {
+            "name": "abf-staging-site-only",
+            "path": "site-only-candidate"
+          }
+        },
+        {
+          "name": "Require run-specific approval and exact manifest",
+          "working-directory": "control",
+          "shell": "bash",
+          "run": "node scripts/staging-site-only.mjs gate",
+          "env": {
+            "DIGEST": "${{ needs.build.outputs.digest }}",
+            "APPROVAL": "${{ vars.ABF_STAGING_REVIEW }}",
+            "RELEASE_ENABLED": "${{ vars.ABF_STAGING_RELEASE_ENABLED }}"
+          }
+        },
+        {
+          "name": "Recheck exact scope and execute only the dedicated dashboard Worker operation",
+          "working-directory": "control",
+          "shell": "bash",
+          "run": "node scripts/staging-site-only.mjs execute",
+          "env": {
+            "DIGEST": "${{ needs.build.outputs.digest }}",
+            "APPROVAL": "${{ vars.ABF_STAGING_REVIEW }}",
+            "STAGING_TOKEN": "${{ secrets.ABF_STAGING_DASHBOARD_WORKER_TOKEN }}",
+            "RELEASE_ENABLED": "${{ vars.ABF_STAGING_RELEASE_ENABLED }}"
+          }
+        }
+      ]
+    }
+  }
+}
