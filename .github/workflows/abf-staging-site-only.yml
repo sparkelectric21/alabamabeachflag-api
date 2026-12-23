@@ -1,5 +1,5 @@
 {
-  "name": "ABF isolated staging dashboard only",
+  "name": "ABF isolated staging dashboard Worker only",
   "on": {
     "workflow_dispatch": {
       "inputs": {
@@ -167,21 +167,14 @@
           }
         },
         {
-          "name": "Install pinned Pages CLI only for release",
-          "if": "inputs.mode == 'release'",
-          "working-directory": "control",
-          "shell": "bash",
-          "run": "npm ci --ignore-scripts --no-audit --no-fund"
-        },
-        {
-          "name": "Recheck exact scope and execute only the selected dashboard operation",
+          "name": "Recheck exact scope and execute only the dedicated dashboard Worker operation",
           "working-directory": "control",
           "shell": "bash",
           "run": "node scripts/staging-site-only.mjs execute",
           "env": {
             "DIGEST": "${{ needs.build.outputs.digest }}",
             "APPROVAL": "${{ vars.ABF_STAGING_REVIEW }}",
-            "STAGING_TOKEN": "${{ secrets.ABF_STAGING_SITE_RELEASE_TOKEN }}",
+            "STAGING_TOKEN": "${{ secrets.ABF_STAGING_DASHBOARD_WORKER_TOKEN }}",
             "RELEASE_ENABLED": "${{ vars.ABF_STAGING_RELEASE_ENABLED }}"
           }
         }

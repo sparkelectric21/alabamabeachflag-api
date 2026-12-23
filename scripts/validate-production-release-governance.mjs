@@ -21,9 +21,9 @@ const files = readdirSync(workflowDirectory).filter((name) => /\.ya?ml$/i.test(n
 for (const name of files) fail(!allowedWorkflowNames.has(name), `unreviewed workflow file is forbidden: ${name}`);
 // The new manual staging path is accepted only as this complete, reviewed set.
 for (const [file, digest] of [
-	[resolve(workflowDirectory, siteOnlyName), "50cc78d814ec400c09a34d7901ef8a5c8a5c19250de58766c7d20cd8131648c2"],
-	[resolve(root, "scripts/staging-site-only.mjs"), "5ca68283cf2505f0647c434b759f2282b787c3d1235a065e57a0c58fc2510bd3"],
-	[resolve(root, "scripts/staging-site-only.test.mjs"), "31c0bd6efe8b8b55d93fbf263c38bbe9899088261657d3e9cf2ecd2f04ebff3f"],
+	[resolve(workflowDirectory, siteOnlyName), "31190bf9b6c418ad814a21c2b401c3dade58c5f16d1dc4377e3772e693fff507"],
+	[resolve(root, "scripts/staging-site-only.mjs"), "5179afcb4788944ba9f5062af804ba703ef26e1c96d98a3ca0485d45b4ce78c6"],
+	[resolve(root, "scripts/staging-site-only.test.mjs"), "b99043c19ba39248bcfe84c616b8af0a490a0c6b7d3b8f1c64884557b2350b15"],
 	[resolve(workflowDirectory, apiOnlyName), "81abfda6e67885a5e2f13a39594ca886fb36ef9f97541c7402208b6d52b02cec"],
 	[resolve(root, "scripts/staging-api-only.mjs"), "4202d85aaebbc30d64e40de380667a3e7a1999a13567ab6e005aba278d9ef2ce"],
 	[resolve(workflowDirectory, scopeCheckName), "1f98f62f38c3f7dbe63b85239c91c9344d7cf42951717f140a497564b30f8736"],
