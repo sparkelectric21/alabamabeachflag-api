@@ -42,6 +42,7 @@ on:
       - "main"
       - "codex/events-intelligence-checkpoint"
       - "codex/ipaws-staging-receiver"
+      - "codex/alertbaldwin-shadow-review-20261220"
 
 permissions:
   contents: read
