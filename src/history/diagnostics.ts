@@ -11,12 +11,14 @@ type HistoryJob = keyof typeof HISTORICAL_JOB_HEALTH;
 function jobHealth(row: Record<string, unknown> | undefined, job: HistoryJob, now: Date, scheduled: boolean) {
 	const expectation = HISTORICAL_JOB_HEALTH[job];
 	const lastSuccess = typeof row?.last_success_at === "string" ? row.last_success_at : null;
-	const ageMinutes = lastSuccess === null ? null : Math.max(0, Math.round((now.valueOf() - Date.parse(lastSuccess)) / 60_000));
+	const successTime = lastSuccess ? Date.parse(lastSuccess) : NaN;
+	const ageMinutes = Number.isFinite(successTime) ? Math.max(0, Math.round((now.valueOf() - successTime) / 60_000)) : null;
 	let status: "healthy" | "late" | "never_succeeded" | "not_scheduled" = "healthy";
 	if (!scheduled) status = "not_scheduled";
 	else if (ageMinutes === null) status = "never_succeeded";
 	else if (ageMinutes > expectation.maximumSuccessAgeMinutes) status = "late";
-	return { job, ...expectation, scheduled, status, ageMinutesSinceSuccess: ageMinutes, ...(row ?? {}) };
+	const minutesOverLimit = !scheduled || ageMinutes === null ? null : Math.max(0, ageMinutes - expectation.maximumSuccessAgeMinutes);
+	return { ...(row ?? {}), job, ...expectation, scheduled, status, ageMinutesSinceSuccess: ageMinutes, minutesOverLimit };
 }
 
 export async function handleHistoricalDiagnostics(env: Env, now: Date = new Date()): Promise<Response> {

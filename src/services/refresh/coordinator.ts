@@ -12,7 +12,7 @@ import type { ProviderHealthObservation } from "../../providerHealth/types";
 import { enforceBeachFlagPayload } from "../../routes/beachflags";
 import { evaluateVibrioAwarenessControl, readOperationalControl } from "../../operationalControl/store";
 import { extractHistoricalObservations } from "../../history/extract";
-import { appendHistoricalObservations } from "../../history/store";
+import { appendHistoricalObservations, HistoricalIngestionError } from "../../history/store";
 
 interface ActiveRun {
 	generation: number;
@@ -164,9 +164,11 @@ export class RefreshCoordinatorCore {
 		if ("outcome" in acquired) return acquired;
 
 		const { generation, runId } = acquired;
+		let refreshStage = "provider";
 		try {
 			const payload = await this.runners[request.job]();
 			let committed = false;
+			refreshStage = "publication";
 
 			// Provider I/O has finished. This short critical section fences the generation
 			// and serializes only the final KV write, never external provider requests.
@@ -268,19 +270,31 @@ export class RefreshCoordinatorCore {
 			// History is strictly additive. It runs only after the live KV publication has
 			// committed, and every storage error is isolated from the refresh outcome.
 			if (this.env.HISTORICAL_DATA && request.job !== "rip-current-outlook") {
+				let stage = "extract";
 				try {
-					await appendHistoricalObservations(
+					const observations = extractHistoricalObservations(request.job, payload);
+					stage = "store";
+					const result = await appendHistoricalObservations(
 						this.env.HISTORICAL_DATA,
 						request.job,
-						extractHistoricalObservations(request.job, payload),
+						observations,
 						new Date(this.now()),
 					);
+					if (request.job === "water-quality") {
+						logInfo("Historical Data", "Water quality ingestion completed", {
+							generation, attempted: result.attempted, inserted: result.inserted,
+							duplicates: result.duplicates, rejected: result.rejected,
+						});
+					}
 				} catch (error) {
 					logError("Historical Data", "Failed to persist observations", {
-						job: request.job,
-						error: error instanceof Error ? error.message : "unknown_error",
+						job: request.job, generation,
+						stage: error instanceof HistoricalIngestionError ? error.stage : stage,
+						failureRecorded: error instanceof HistoricalIngestionError && error.failureRecorded,
 					});
 				}
+			} else if (request.job === "water-quality") {
+				logInfo("Historical Data", "Water quality history not configured", { generation });
 			}
 
 			return {
@@ -296,7 +310,7 @@ export class RefreshCoordinatorCore {
 				logError("Refresh Coordinator", "Refresh failed", {
 					job: request.job,
 					generation,
-					error: errorMessage,
+					...(request.job === "water-quality" ? { stage: refreshStage } : { error: errorMessage }),
 				});
 			}
 			return { outcome: "failed", generation };

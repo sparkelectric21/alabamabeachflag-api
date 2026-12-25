@@ -170,11 +170,20 @@ describe("ADEM workbook boundaries", () => {
 		expect(() => parseWaterQualityWorkbook(workbookBuffer(rows))).toThrow("invalid_adem_report_structure");
 	});
 
-	it("rejects excessive total cells", () => {
-		const rowCount = Math.floor(ADEM_WORKBOOK_LIMITS.maxCells / ADEM_WORKBOOK_LIMITS.maxColumns) + 1;
-		const rows = Array.from({ length: rowCount }, () =>
-			Array.from({ length: ADEM_WORKBOOK_LIMITS.maxColumns }, () => "x"),
-		);
+	it("accepts the cell limit and rejects the next row with valid ADEM headers", () => {
+		// The parser measures the bounding range. Populate its corners instead of
+		// serializing 65,000 strings, and keep the header valid in both cases.
+		const { maxCells, maxColumns, maxRows } = ADEM_WORKBOOK_LIMITS;
+		const boundary = Math.floor(maxCells / maxColumns);
+		expect(boundary * maxColumns).toBe(maxCells);
+		expect(boundary + 1).toBeLessThanOrEqual(maxRows);
+		const rows = Array.from({ length: boundary + 1 }, (): string[] => []);
+		rows[0] = ["ADEM/ADPH Beach Monitoring Program"];
+		rows[1] = ["Date Collected", "", "", "Enterococcus Count/100 ml"];
+		rows[boundary - 1][maxColumns - 1] = "limit";
+		rows[boundary][maxColumns - 1] = "over";
+		const accepted = parseWaterQualityWorkbook(workbookBuffer(rows.slice(0, boundary)));
+		expect(accepted[boundary - 1][maxColumns - 1]).toBe("limit");
 		expect(() => parseWaterQualityWorkbook(workbookBuffer(rows))).toThrow("invalid_adem_report_structure");
 	});
 
